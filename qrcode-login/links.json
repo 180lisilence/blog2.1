@@ -2,15 +2,15 @@
   {
     "id": "link-playful-loading-bars",
     "name": "Playful Loading Bars",
-    "desc": "几十种纯 CSS 的像素风加载条，整段复制就能用；每一条都是硬边、低帧率，适合「同步中」「加载中」这类短状态。",
+    "desc": "Canvas 2D 手绘的像素场景加载动画：太空补给站、森林生长、猫咪搬家、山间铁路四套主题，音效由 Web Audio 实时合成，每份 demo 都能离线独立打开。",
     "repo": "https://github.com/Nero0001-wei/playful-loading-bars",
     "demo": null,
     "mirror": null,
-    "icon": "🟩",
+    "icon": "🚂",
     "color": "c3",
     "tags": [
-      "CSS",
-      "动效",
+      "Canvas 2D",
+      "像素动画",
       "加载"
     ],
     "stack": "CSS",
