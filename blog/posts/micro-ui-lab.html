@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>七种「点下去之后」：把状态反馈做成一个能点的页面 · 我的博客</title>
+<meta name="description" content="上一篇文章看了三十六个微交互，这次自己动手写了一遍：按钮、加载、成功失败、空状态、开关、拖拽、连线音效，七种状态的参数和取舍。">
+<link rel="stylesheet" href="../assets/css/blog.css">
+<link rel="stylesheet" href="../assets/css/comments.css?v=20261110b">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="nav-wrap">
+    <a href="../index.html" class="brand"><span class="dot"></span>我的博客</a>
+    <nav class="nav-links">
+      <a href="../index.html">首页</a>
+      <a href="../index.html#posts">文章</a>
+      <a href="../workbench/index.html">工作台</a>
+      <a href="../index.html#about">关于</a>
+    </nav>
+  </div>
+</header>
+
+<article class="article">
+  <a class="back-link" href="../index.html">← 返回首页</a>
+  <h1>七种「点下去之后」：把状态反馈做成一个能点的页面</h1>
+  <div class="article-meta"><span>📅 2026-11-29</span><span>🏷 动效</span><span>⏱️ 8 分钟</span></div>
+  <div class="content">
+
+  <p>上一篇笔记里那三十六个微交互，我是看视频记下来的。看的时候觉得都懂，真到手上就剩一句话：<b>不知道按下之后该有多快</b>。所以这次索性自己写了一遍——一个单页，七个可点的状态，参数全写在代码里，改一个数就能看出差别。</p>
+
+  <p>页面的地址在 <a href="/demo/micro-ui/index.html">/demo/micro-ui/</a>，纯 HTML/CSS/JS，没有依赖，双击也能在本地打开。下面是把每个状态的参数和取舍抄下来的记录。</p>
+
+  <h2>一、先把三条规矩定死</h2>
+
+  <p>动手之前先给自己划了三条线，后面所有控件都按这个来：按下到变形之间不超过 <code>80ms</code>；位移和缩放的幅度控制在 <code>2px / 0.985</code> 这个量级；每个动效都要有明确的终点，跑完就停，不做呼吸。</p>
+
+  <p>这三条其实是同一件事的不同侧面。延时长了，用户会觉得自己点漏了；幅度大了，视线会被抢走；没有终点，界面就一直处于「还在处理」的错觉里。微交互的成本几乎全在这三处。</p>
+
+  <h2>二、按钮：压下去，再弹回来</h2>
+
+  <p>最简单的做法是按下时整体下沉 <code>2px</code>，同时缩到 <code>0.985</code>，背景提亮一档，边框换成强调色。回弹交给 <code>cubic-bezier(.3,.7,.4,1)</code>，<code>120ms</code> 走完。</p>
+
+  <p>关键在于位移要用 <code>transform</code>，不要改 <code>top</code> 或者 <code>margin</code>——后者会触发重排，在列表里连续点的时候会明显卡一下。另外抬起来以后不要留残留的阴影，按钮回到原位的状态要和没点过完全一致，不然一排按钮里总有一个看着像被按住了。</p>
+
+  <h2>三、加载：帧数少反而稳</h2>
+
+  <p>页面上并排放了两种：左边是五根像素条，右边是常见的转圈。像素条只用了四五个高度值，配 <code>steps(1,end)</code> 让它一格一格跳，反而比平滑的转圈更「有进度感」。</p>
+
+  <p>原因是每一帧都是硬边。半透明和抗锯齿在转圈上会让边缘一直糊着，眼睛抓不到清晰的节奏；像素条每一帧都是实心方块，跳一下就是一下，读得出来。这套做法来自 <a href="https://github.com/Nero0001-wei/playful-loading-bars">playful-loading-bars</a> 那个仓库，几十种加载条全是纯 CSS，可以直接拆一段出来用。</p>
+
+  <h2>四、成功和失败：先给结果，再给原因，然后停住</h2>
+
+  <p>两种状态共用同一个圆环，只换描边颜色和里面的路径。成功是勾，<code>380ms</code> 从 0.5 倍弹到 1 倍，轻微过冲；失败是叉，<code>340ms</code> 左右抖三下，幅度 <code>4px</code>。</p>
+
+  <p>文字放在圆环下面一行，不弹窗、不遮挡：成功写「已保存」加时间戳，失败写「网络超时，可重试」。给时间戳是有用的——用户能立刻知道这条结果对应的是哪一次操作，尤其在连续保存的时候。失败文案一定要带下一步，只写「失败」等于把问题扔回去。</p>
+
+  <p>还有一点：这两个动效都在 <code>900ms</code> 后自动收掉，回到中性状态。成功不需要一直挂着，一直挂着反而变成噪音。</p>
+
+  <h2>五、空状态：一句话说明怎么往下走</h2>
+
+  <p>空状态的常见写法是「暂无数据」，四个字，什么也没解决。我这里的写法是标题加一句动作提示：<b>还没有收藏</b>，下面接「看到想留的直接点右下角 ＋」。图形用一个简笔的收纳框，透明度压到 <code>0.55</code>，让它退到背景层。</p>
+
+  <p>空状态的本质不是「告诉你没有」，而是「告诉你怎么让它有」。这句话写清楚了，用户就不会在原地等。</p>
+
+  <h2>六、开关和拖拽：跟手要快，松手要吸</h2>
+
+  <p>开关的滑块走 <code>280ms</code>，轨道颜色晚半拍再变——先看到位置变了，再看到状态变了，两层信息不会挤在同一帧里。滑块的位移用 <code>cubic-bezier(.3,.9,.3,1)</code>，末尾稍微过冲一点点，手感会「有重量」。</p>
+
+  <p>拖拽的原则是跟手优先、吸附在后。拖动过程里不做任何插值，直接用指针位置算偏移；松手才吸附到三档。中间不要加橡皮筋效果，那属于「拖出边界」的反馈，跟正常拖动是两件事，混在一起会让人觉得控件不听话。</p>
+
+  <h2>七、连线与音效：三步之间留间隔</h2>
+
+  <p>这一块是这次最想验证的。一根技能树式的连线，点一下重放：<code>0ms</code> 根节点亮，<code>140ms</code> 两个子节点亮，<code>330ms</code> 两条连线开始生长（用 <code>stroke-dasharray</code> 从 <code>0 400</code> 变到 <code>400 0</code>，<code>550ms</code> 走完），<code>620ms</code> 第一声提示音，<code>1040ms</code> 第二声。</p>
+
+  <p>顺序比形状重要：节点负责「有什么」，连线负责「谁和谁有关」，音效负责「确实发生了」。三者同时开始会糊成一团；错开一两百毫秒，每个信息都有独立的落点，看完一遍就记住了。音频用 <code>WebAudio</code> 现场生成正弦波，<code>523Hz</code> 和 <code>784Hz</code> 两个音，各 <code>160-200ms</code>，衰减用 <code>exponentialRamp</code>，比播放素材文件轻得多。</p>
+
+  <h2>收尾</h2>
+
+  <p>七个控件写完，最大的感受是这些参数都不玄学：<code>80ms</code>、<code>2px</code>、<code>280ms</code>、<code>140ms</code> 这些数字，随便改一个都能立刻感觉到差别，而差别只在一件事上——用户有没有觉得「我这一下是有效的」。</p>
+
+  <p>所以这套东西真正的用处不是好看，是省掉一次「我点到了吗」的怀疑。后面打算把这些参数抽成一组 CSS 变量接到工作台上，同步状态换成像素条，按钮和开关直接复用这里的写法。</p>
+
+  </div>
+</article>
+
+<!-- 评论区 -->
+<section class="comments" id="comments" data-slug="micro-ui-lab"></section>
+<script src="../assets/js/comments.js?v=20261111a" defer></script>
+
+<footer class="site-footer">
+  <p>© 2026 我的博客 · 所有数据本地存储 · 不追踪、不收集</p>
+</footer>
+<script src="/assets/js/nav-mobile.js" defer></script>
+</body>
+</html>

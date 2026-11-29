@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>状态反馈 · 微交互实验室 · 我的博客</title>
+<style>
+  :root{
+    --bg:#0c0f12; --panel:#14181c; --panel2:#181d22;
+    --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+    --fg:#e2e8ec; --muted:#87949d; --accent:#4fd6b4; --accent2:#3fb8ff;
+    --danger:#ff6b6b; --warn:#f5b451;
+    --r:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:
+      radial-gradient(900px 500px at 12% -10%, rgba(79,214,180,.10), transparent 60%),
+      radial-gradient(800px 480px at 92% 0%, rgba(63,184,255,.10), transparent 62%),
+      var(--bg);
+    color:var(--fg);
+    font:15px/1.6 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    padding:44px 28px 64px;
+    min-height:100vh;
+  }
+  .wrap{max-width:1120px;margin:0 auto}
+  header{margin-bottom:34px}
+  .kicker{
+    font:600 11px/1 ui-monospace,Consolas,monospace;letter-spacing:.18em;
+    color:var(--accent);text-transform:uppercase;margin-bottom:14px;display:flex;gap:10px;align-items:center
+  }
+  .kicker::after{content:"";height:1px;flex:1;background:linear-gradient(90deg,var(--line2),transparent)}
+  h1{margin:0 0 10px;font-size:30px;letter-spacing:-.02em}
+  h1 span{color:var(--muted);font-weight:400}
+  .sub{color:var(--muted);max-width:62ch;margin:0;font-size:14px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  @media (max-width:900px){.grid{grid-template-columns:1fr 1fr}}
+  @media (max-width:600px){.grid{grid-template-columns:1fr}body{padding:28px 18px 48px}}
+
+  .card{
+    background:linear-gradient(180deg,var(--panel2),var(--panel));
+    border:1px solid var(--line);border-radius:var(--r);
+    padding:20px 20px 18px;position:relative;overflow:hidden;
+    transition:border-color .35s, transform .35s;
+  }
+  .card:hover{border-color:var(--line2)}
+  .card::before{
+    content:"";position:absolute;inset:0 auto auto 0;height:2px;width:0;
+    background:linear-gradient(90deg,var(--accent),transparent);transition:width .5s
+  }
+  .card:hover::before{width:70%}
+  .no{
+    font:600 11px/1 ui-monospace,Consolas,monospace;color:var(--muted);
+    letter-spacing:.1em;margin-bottom:8px
+  }
+  .card h3{margin:0 0 4px;font-size:16px;letter-spacing:-.01em}
+  .note{color:var(--muted);font-size:12.5px;margin:0 0 18px;min-height:34px}
+  .stage{
+    height:104px;border-radius:10px;background:
+      repeating-linear-gradient(45deg,rgba(255,255,255,.02) 0 6px,transparent 6px 12px);
+    border:1px dashed rgba(255,255,255,.07);
+    display:flex;align-items:center;justify-content:center;gap:14px;
+  }
+  .wide{grid-column:span 3}
+  @media (max-width:900px){.wide{grid-column:span 2}}
+  @media (max-width:600px){.wide{grid-column:span 1}}
+
+  /* —— 1 按下 —— */
+  .btn{
+    appearance:none;border:1px solid var(--line2);cursor:pointer;
+    background:#1d242a;color:var(--fg);
+    font:600 14px/1 inherit;padding:13px 24px;border-radius:10px;
+    position:relative;transition:transform .12s cubic-bezier(.3,.7,.4,1),
+      background .25s,border-color .25s,box-shadow .25s;
+  }
+  .btn:hover{background:#242c33;border-color:rgba(255,255,255,.22)}
+  .btn:active,.btn.press{transform:translateY(2px) scale(.985);background:#2a3a38;border-color:var(--accent)}
+  .btn:active{box-shadow:inset 0 2px 6px rgba(0,0,0,.4)}
+
+  /* —— 2 加载 —— */
+  .bars{display:flex;gap:3px;align-items:flex-end;height:26px}
+  .bars i{width:6px;background:var(--accent);height:4px;display:block;
+    animation:pix 1.05s steps(1,end) infinite}
+  .bars i:nth-child(1){animation-delay:0s}
+  .bars i:nth-child(2){animation-delay:.075s}
+  .bars i:nth-child(3){animation-delay:.15s}
+  .bars i:nth-child(4){animation-delay:.225s}
+  .bars i:nth-child(5){animation-delay:.3s}
+  @keyframes pix{
+    0%{height:4px;opacity:.45}35%{height:24px;opacity:1}
+    60%{height:10px;opacity:.9}100%{height:4px;opacity:.45}
+  }
+  .spin{width:22px;height:22px;border-radius:50%;border:2px solid rgba(255,255,255,.12);
+    border-top-color:var(--accent);animation:rot .8s linear infinite}
+  @keyframes rot{to{transform:rotate(360deg)}}
+  .cmp{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
+
+  /* —— 3 成功失败 —— */
+  .status{display:flex;flex-direction:column;align-items:center;gap:10px}
+  .ring{width:34px;height:34px;border-radius:50%;position:relative;
+    display:grid;place-items:center;border:1.5px solid transparent}
+  .ring.ok{border-color:rgba(79,214,180,.55);background:rgba(79,214,180,.10);animation:pop .38s cubic-bezier(.2,.9,.3,1.2)}
+  .ring.no{border-color:rgba(255,107,107,.55);background:rgba(255,107,107,.10);animation:shake .34s}
+  @keyframes pop{0%{transform:scale(.5);opacity:0}60%{transform:scale(1.08)}100%{transform:scale(1)}}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+  .msg{font-size:12px;color:var(--muted);min-height:18px}
+
+  /* —— 4 空状态 —— */
+  .empty{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--muted)}
+  .empty svg{opacity:.55}
+  .empty b{color:var(--fg);font-size:13px}
+  .empty span{font-size:11.5px}
+
+  /* —— 5 开关 —— */
+  .sw{width:52px;height:28px;border-radius:999px;background:#20272d;border:1px solid var(--line2);
+    position:relative;cursor:pointer;transition:background .28s,border-color .28s}
+  .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;
+    background:#5b666e;transition:transform .28s cubic-bezier(.3,.9,.3,1),background .28s}
+  .sw.on{background:rgba(79,214,180,.20);border-color:rgba(79,214,180,.6)}
+  .sw.on::after{transform:translateX(24px);background:var(--accent)}
+
+  /* —— 6 拖拽 —— */
+  .track{width:190px;height:8px;border-radius:99px;background:#20272d;position:relative;cursor:grab}
+  .knob{position:absolute;top:-7px;left:0;width:22px;height:22px;border-radius:50%;
+    background:linear-gradient(180deg,#2b343b,#1b2228);border:1px solid var(--line2);
+    transition:transform .18s,box-shadow .2s}
+  .knob.drag{cursor:grabbing;transform:scale(1.15);box-shadow:0 0 0 6px rgba(79,214,180,.14)}
+  .fill{position:absolute;inset:0 auto 0 0;width:0;border-radius:99px;
+    background:linear-gradient(90deg,rgba(79,214,180,.35),var(--accent))}
+
+  /* —— 7 连线 —— */
+  .graph{width:100%;height:100%}
+  .node{fill:#232b32;stroke:rgba(255,255,255,.18)}
+  .node.on{fill:rgba(79,214,180,.18);stroke:var(--accent)}
+  .edge{stroke:var(--accent);stroke-width:2;fill:none;stroke-dasharray:0 400;
+    transition:stroke-dasharray .55s ease-out}
+  .edge.on{stroke-dasharray:400 0}
+  .glabel{font:11px/1 ui-monospace,Consolas,monospace;fill:var(--muted)}
+
+  footer{margin-top:34px;display:flex;justify-content:space-between;align-items:center;
+    color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:16px;flex-wrap:wrap;gap:10px}
+  footer b{color:var(--fg);font-weight:600}
+  .badge{font:600 10px/1 ui-monospace,monospace;letter-spacing:.1em;padding:5px 8px;border-radius:6px;
+    border:1px solid var(--line2);color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="kicker">micro-interaction lab · local preview</div>
+    <h1>状态反馈 <span>／ 七种常见的「点下去之后」</span></h1>
+    <p class="sub">每条都按同一条规矩来：按下到变形几乎没有延迟、幅度小到不打断阅读、结束要有一个明确的「停」。卡片可以直接点。</p>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="no">01</div>
+      <h3>按钮按下</h3>
+      <p class="note">压 2px + 微提亮 + 回弹，别的交给手感。</p>
+      <div class="stage"><button class="btn" id="pressBtn">保存更改</button></div>
+    </div>
+
+    <div class="card">
+      <div class="no">02</div>
+      <h3>加载</h3>
+      <p class="note">帧数少反而稳：硬边像素条 vs 半透明转圈。</p>
+      <div class="stage">
+        <div class="cmp"><div class="bars"><i></i><i></i><i></i><i></i><i></i></div><span>像素条</span></div>
+        <div class="cmp"><div class="spin"></div><span>转圈</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="no">03</div>
+      <h3>成功 / 失败</h3>
+      <p class="note">先给结果，再给一句原因，最后停住。</p>
+      <div class="stage">
+        <div class="status">
+          <div class="ring" id="ring">
+            <svg width="16" height="16" viewBox="0 0 16 16"><path id="ringPath" d="" stroke-width="2" stroke-linecap="round" fill="none" stroke="currentColor"/></svg>
+          </div>
+          <div class="msg" id="ringMsg">点右边两个按钮试试</div>
+        </div>
+        <button class="btn" id="okBtn" style="padding:10px 14px;font-size:12.5px">成功</button>
+        <button class="btn" id="noBtn" style="padding:10px 14px;font-size:12.5px">失败</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="no">04</div>
+      <h3>空状态</h3>
+      <p class="note">别只写「暂无数据」，给一句下一步。</p>
+      <div class="stage">
+        <div class="empty">
+          <svg width="34" height="26" viewBox="0 0 34 26"><rect x="1" y="6" width="32" height="18" rx="3" stroke="currentColor" fill="none"/><path d="M1 9h32M9 6l-3 5M25 6l3 5" stroke="currentColor" fill="none"/></svg>
+          <b>还没有收藏</b><span>看到想留的直接点右下角 ＋</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="no">05</div>
+      <h3>开关</h3>
+      <p class="note">滑块 280ms、过冲一点点，颜色晚半拍。</p>
+      <div class="stage"><div class="sw" id="sw"></div></div>
+    </div>
+
+    <div class="card">
+      <div class="no">06</div>
+      <h3>拖拽</h3>
+      <p class="note">跟手要快，松手吸附，别做橡皮筋。</p>
+      <div class="stage">
+        <div class="track" id="track"><div class="fill" id="fill"></div><div class="knob" id="knob"></div></div>
+      </div>
+    </div>
+
+    <div class="card wide">
+      <div class="no">07</div>
+      <h3>连线 + 音效 · 点空白处重放</h3>
+      <p class="note">先出节点 → 再连线 → 最后出声。三步之间留一点点间隔，比同时开始清楚。</p>
+      <div class="stage" style="height:150px" id="stageGraph">
+        <svg class="graph" viewBox="0 0 900 150" preserveAspectRatio="xMidYMid meet">
+          <path class="edge" id="e1" d="M150 75 Q250 75 300 46 H430"/>
+          <path class="edge" id="e2" d="M150 75 Q250 75 300 104 H430"/>
+          <path class="edge" id="e3" d="M470 46 H620"/>
+          <path class="edge" id="e4" d="M470 104 H620"/>
+          <circle class="node" id="n0" cx="150" cy="75" r="14"/>
+          <circle class="node" id="n1" cx="450" cy="46" r="11"/>
+          <circle class="node" id="n2" cx="450" cy="104" r="11"/>
+          <circle class="node" id="n3" cx="640" cy="46" r="9"/>
+          <circle class="node" id="n4" cx="640" cy="104" r="9"/>
+          <text class="glabel" x="150" y="105" text-anchor="middle">root</text>
+          <text class="glabel" x="450" y="26" text-anchor="middle">net</text>
+          <text class="glabel" x="450" y="132" text-anchor="middle">ui</text>
+          <text class="glabel" x="640" y="26" text-anchor="middle">scan</text>
+          <text class="glabel" x="640" y="132" text-anchor="middle">theme</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <span><b>状态反馈 demo</b> · 纯 HTML/CSS/JS，无依赖 · <a href="/posts/micro-ui-lab.html" style="color:#4fd6b4;text-decoration:none">读这篇笔记 →</a></span>
+    <span class="badge">LIVE DEMO</span>
+  </footer>
+</div>
+
+<script>
+/* 1 按下 */
+const pressBtn = document.getElementById('pressBtn');
+pressBtn.addEventListener('pointerdown', () => pressBtn.classList.add('press'));
+['pointerup','pointerleave','pointercancel'].forEach(e =>
+  pressBtn.addEventListener(e, () => setTimeout(() => pressBtn.classList.remove('press'), 120)));
+
+/* 2 加载 只是展示 */
+
+/* 3 成功失败 */
+const ring = document.getElementById('ring');
+const ringPath = document.getElementById('ringPath');
+const ringMsg = document.getElementById('ringMsg');
+const OK_D  = 'M3 8.5l3.3 3.3L13 4.5';
+const NO_D  = 'M4.5 4.5l7 7M11.5 4.5l-7 7';
+ringPath.setAttribute('d', OK_D);
+function flash(ok){
+  ring.classList.remove('ok','no');
+  void ring.offsetWidth;
+  ringPath.setAttribute('d', ok ? OK_D : NO_D);
+  ring.style.color = ok ? 'var(--accent)' : 'var(--danger)';
+  ring.classList.add(ok ? 'ok' : 'no');
+  ringMsg.textContent = ok ? '已保存 · ' + new Date().toLocaleTimeString('zh-CN',{hour12:false}) : '保存失败 · 网络超时，可重试';
+  clearTimeout(flash.t);
+  flash.t = setTimeout(() => ring.classList.remove('ok','no'), 900);
+}
+document.getElementById('okBtn').onclick = () => flash(true);
+document.getElementById('noBtn').onclick = () => flash(false);
+
+/* 5 开关 */
+document.getElementById('sw').onclick = e => e.currentTarget.classList.toggle('on');
+
+/* 6 拖拽 */
+const track = document.getElementById('track'), knob = document.getElementById('knob'), fill = document.getElementById('fill');
+let dragging = false, max = 190 - 22, val = 0;
+function paint(v){ val = Math.max(0, Math.min(max, v)); knob.style.left = val + 'px'; fill.style.width = (val + 11) + 'px'; }
+knob.addEventListener('pointerdown', e => { dragging = true; knob.classList.add('drag'); knob.setPointerCapture(e.pointerId); });
+knob.addEventListener('pointermove', e => {
+  if(!dragging) return;
+  const r = track.getBoundingClientRect();
+  paint(e.clientX - r.left - 11);
+});
+['pointerup','pointercancel'].forEach(ev => knob.addEventListener(ev, () => {
+  if(!dragging) return; dragging = false; knob.classList.remove('drag');
+  paint(Math.round(val / (max/2)) * (max/2)); /* 吸附到三档 */
+}));
+track.addEventListener('click', e => {
+  const r = track.getBoundingClientRect();
+  paint(e.clientX - r.left - 11);
+  paint(Math.round(val / (max/2)) * (max/2));
+});
+
+/* 7 连线 + 音效 */
+const ids = ['n0','n1','n2','n3','n4'];
+const edges = ['e1','e2','e3','e4'];
+const stage = document.getElementById('stageGraph');
+let seq = null;
+function beep(freq, dur){
+  try{
+    const ctx = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, ctx.currentTime);
+    g.gain.linearRampToValueAtTime(.5, ctx.currentTime + .012);
+    g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + dur);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + dur);
+  }catch(err){}
+}
+function play(){
+  clearTimeout(seq);
+  ids.forEach(id => document.getElementById(id).classList.remove('on'));
+  edges.forEach(id => document.getElementById(id).classList.remove('on'));
+  const order = [
+    [() => document.getElementById('n0').classList.add('on'), 0],
+    [() => document.getElementById('n1').classList.add('on'), 140],
+    [() => document.getElementById('n2').classList.add('on'), 190],
+    [() => document.getElementById('e1').classList.add('on'), 330],
+    [() => document.getElementById('e2').classList.add('on'), 370],
+    [() => beep(523, .16), 620],
+    [() => document.getElementById('n3').classList.add('on'), 640],
+    [() => document.getElementById('n4').classList.add('on'), 680],
+    [() => document.getElementById('e3').classList.add('on'), 790],
+    [() => document.getElementById('e4').classList.add('on'), 820],
+    [() => beep(784, .20), 1040]
+  ];
+  order.forEach(([fn, t]) => setTimeout(fn, t));
+}
+stage.addEventListener('click', play);
+setTimeout(play, 700);
+</script>
+</body>
+</html>
