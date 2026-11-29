@@ -91,7 +91,7 @@
     0%{height:4px;opacity:.45}35%{height:24px;opacity:1}
     60%{height:10px;opacity:.9}100%{height:4px;opacity:.45}
   }
-  .spin{width:22px;height:22px;border-radius:50%;border:2px solid rgba(255,255,255,.12);
+  .spin{width:22px;height:22px;border-radius:50%;touch-action:none;z-index:2;cursor:grab;border:2px solid rgba(255,255,255,.12);
     border-top-color:var(--accent);animation:rot .8s linear infinite}
   @keyframes rot{to{transform:rotate(360deg)}}
   .cmp{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
@@ -121,8 +121,8 @@
   .sw.on::after{transform:translateX(24px);background:var(--accent)}
 
   /* —— 6 拖拽 —— */
-  .track{width:190px;height:8px;border-radius:99px;background:#20272d;position:relative;cursor:grab}
-  .knob{position:absolute;top:-7px;left:0;width:22px;height:22px;border-radius:50%;
+  .track{width:190px;height:8px;border-radius:99px;background:#20272d;position:relative;cursor:grab;touch-action:none}
+  .knob{position:absolute;top:-7px;left:0;width:22px;height:22px;border-radius:50%;touch-action:none;z-index:2;cursor:grab;
     background:linear-gradient(180deg,#2b343b,#1b2228);border:1px solid var(--line2);
     transition:transform .18s,box-shadow .2s}
   .knob.drag{cursor:grabbing;transform:scale(1.15);box-shadow:0 0 0 6px rgba(79,214,180,.14)}
@@ -280,24 +280,35 @@ document.getElementById('sw').onclick = e => e.currentTarget.classList.toggle('o
 
 /* 6 拖拽 */
 const track = document.getElementById('track'), knob = document.getElementById('knob'), fill = document.getElementById('fill');
-let dragging = false, max = 190 - 22, val = 0;
-function paint(v){ val = Math.max(0, Math.min(max, v)); knob.style.left = val + 'px'; fill.style.width = (val + 11) + 'px'; }
-knob.addEventListener('pointerdown', e => { dragging = true; knob.classList.add('drag'); knob.setPointerCapture(e.pointerId); });
+const K = 22;                      /* 滑块直径 */
+let drag = null, val = 0;
+const maxVal = () => Math.max(0, track.clientWidth - K);
+function setVal(v){
+  val = Math.max(0, Math.min(maxVal(), v));
+  knob.style.left = val + 'px';
+  fill.style.width = (val + K / 2) + 'px';
+  knob.setAttribute('aria-valuenow', Math.round(val / (maxVal() || 1) * 100));
+}
+function snap(){ const step = maxVal() / 2; setVal(Math.round(val / step) * step); }
+knob.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation();
+  drag = { offset: e.clientX - (track.getBoundingClientRect().left + val) };
+  knob.classList.add('drag');
+  try { knob.setPointerCapture(e.pointerId); } catch(_) {}
+});
 knob.addEventListener('pointermove', e => {
-  if(!dragging) return;
-  const r = track.getBoundingClientRect();
-  paint(e.clientX - r.left - 11);
+  if(!drag) return;
+  setVal(e.clientX - track.getBoundingClientRect().left - drag.offset);
 });
-['pointerup','pointercancel'].forEach(ev => knob.addEventListener(ev, () => {
-  if(!dragging) return; dragging = false; knob.classList.remove('drag');
-  paint(Math.round(val / (max/2)) * (max/2)); /* 吸附到三档 */
-}));
-track.addEventListener('click', e => {
+function endDrag(){ if(!drag) return; drag = null; knob.classList.remove('drag'); snap(); }
+knob.addEventListener('pointerup', endDrag);
+knob.addEventListener('pointercancel', endDrag);
+track.addEventListener('pointerdown', e => {
+  if(e.target === knob) return;
   const r = track.getBoundingClientRect();
-  paint(e.clientX - r.left - 11);
-  paint(Math.round(val / (max/2)) * (max/2));
+  setVal(e.clientX - r.left - K / 2); snap();
 });
-
+setVal(0);
 /* 7 连线 + 音效 */
 const ids = ['n0','n1','n2','n3','n4'];
 const edges = ['e1','e2','e3','e4'];
