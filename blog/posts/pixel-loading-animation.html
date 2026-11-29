@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>一个进度条，四套剧情：拆一套像素加载动画 · 我的博客</title>
+<meta name="description" content="把这套 Canvas 2D 像素加载动画读了一遍：两段 JS 内联成四份离线 HTML，进度驱动叙事，像素硬边靠关抗锯齿，音效用 Web Audio 现算，还有一组不需要浏览器的自测脚本。">
+<link rel="stylesheet" href="../assets/css/blog.css">
+<link rel="stylesheet" href="../assets/css/comments.css?v=20261110b">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="nav-wrap">
+    <a href="../index.html" class="brand"><span class="dot"></span>我的博客</a>
+    <nav class="nav-links">
+      <a href="../index.html">首页</a>
+      <a href="../index.html#posts">文章</a>
+      <a href="../workbench/index.html">工作台</a>
+      <a href="../index.html#about">关于</a>
+    </nav>
+  </div>
+</header>
+
+<article class="article">
+  <a class="back-link" href="../index.html">← 返回首页</a>
+  <h1>一个进度条，四套剧情：拆一套像素加载动画</h1>
+  <div class="article-meta"><span>📅 2026-11-30</span><span>🏷 动效</span><span>⏱️ 6 分钟</span></div>
+  <div class="content">
+
+  <p>前几天把 <a href="https://github.com/Nero0001-wei/playful-loading-bars" target="_blank" rel="noopener noreferrer">playful-loading-bars</a> 挂到了友链和项目栏，当时只看了 README 的预览图。今天把代码拉下来读了一遍，发现它跟「一堆好看的加载条」不是一回事——里面是三件事拼起来的：一个被进度值驱动的叙事引擎、一套不依赖任何音频文件的声音、还有一组压根不需要浏览器的自测脚本。</p>
+
+  <p>仓库不大，工作文件 1.8 MB，41 个文件。下面按我自己关心的顺序记。</p>
+
+  <h2>一、四份 HTML，其实来自两段 JS</h2>
+
+  <p>目录里 <code>demos/</code> 那四份 HTML 体积几乎一样（89.8 KB 上下），差值只剩几十字节。原因是它们没有共用外链，而是把全部逻辑内联进去：<a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/scripts/build.py" target="_blank" rel="noopener noreferrer">scripts/build.py</a> 读 <a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/src/theme-audio.js" target="_blank" rel="noopener noreferrer">src/theme-audio.js</a>（18 KB）和 <a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/src/progress-themes.js" target="_blank" rel="noopener noreferrer">src/progress-themes.js</a>（70 KB），拼成一份独立页面，只换 <code>&lt;canvas data-theme&gt;</code> 的取值。</p>
+
+  <p>构建脚本里有一行很实在的保护：内联之前先断言两段 JS 里不含 <code>&lt;/script</code>，否则字符串一嵌进去，浏览器就会提前截断脚本，页面直接白屏。这种坑我自己踩过两次，两次都以为是 canvas 尺寸算错了。</p>
+
+  <p>所以「每份 demo 都能离线双击打开」不是口号，是把依赖全部吞进去的结果——代价是四份文件各存一份全量代码，改一处要重新 build 四遍。</p>
+
+  <h2>二、进度不是百分比，是剧本</h2>
+
+  <p>入口只有一句：<code>ThemedProgress.mount(canvas, theme)</code>。真正的工作在 <code>progressStory</code>：它把 0–100 的进度切成一条有时间轴的故事，推进靠 <code>advanceStory(e, dt)</code> 定步长调用，测试里用的是 <code>dt = 1/60</code>。</p>
+
+  <p>这件事的价值在于，进度条不再是「一条慢慢变长的矩形」，而是「一个剧情，剧情进度等于加载进度」。太空那套里，宇航员搬补给、电池舱充能、火箭点火，三个动作各占一段进度；森林那套是精灵沿着生长前沿浇水，树和动物按进度依次出现。动画的每一帧由进度反推，而不是自己跑一条时间线，所以进度卡住时画面也会停在同一格——这一点比「假装在加载」的循环动画诚实得多。</p>
+
+  <p>山间铁路那套把这条思路写成了硬要求：车走到路程中点时，车头上的百分比气泡必须正好显示 50%，全程约 36 秒，到 100% 自动停车。这种「画面与数字对齐」的约束，比任何缓动曲线都难调。</p>
+
+  <h2>三、像素不是滤镜，是纪律</h2>
+
+  <p>整个仓库里 <code>imageSmoothingEnabled</code> 出现三十多次，几乎每次画图前都关一遍。像素风最怕的就是浏览器把 1 像素的方块插值成 3 像素的糊块——关掉平滑、坐标取整、再按 <code>devicePixelRatio</code> 放大画布，才有那种硬边。</p>
+
+  <p>对应的，canvas 尺寸全部用 <code>clamp()</code> 控住：<code>width:min(96vw,1200px)</code>、<code>height:clamp(150px,34vw,390px)</code>、<code>max-height:calc(100svh - 24px)</code>。所以它在手机竖屏、横屏、桌面宽屏下都不会把页面撑出一条横向滚动条，这点值得直接抄。</p>
+
+  <h2>四、音效是算出来的，不是文件</h2>
+
+  <p>仓库里没有一个 mp3 或 wav，所有声音由 <code>Web Audio</code> 现场合成，<code>AudioContext</code> 出现十一次。剧情点触发时给一声短音，靠的是 <code>createAudioTracker</code> 记录事件、<code>syncThemeAudio</code> 跟进度对齐。</p>
+
+  <p>用事件对齐而不是用定时器对齐，好处是进度回退、暂停、快进都不会让声音跑飞。这和上一篇文章里写的「先出节点、再出连线、最后出声」是同一个道理：声音是结果的确认，不是装饰。</p>
+
+  <h2>五、最值得抄的，是那几个 verify 脚本</h2>
+
+  <p>这点是我没想到的：<code>src/</code> 里躺着五个 <code>.cjs</code>，<a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/src/verify-space-motion.cjs" target="_blank" rel="noopener noreferrer">verify-space-motion</a>、<a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/src/verify-forest-motion.cjs" target="_blank" rel="noopener noreferrer">verify-forest-motion</a>、<a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/src/verify-cat-motion.cjs" target="_blank" rel="noopener noreferrer">verify-cat-motion</a>、<a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/src/verify-audio-sync.cjs" target="_blank" rel="noopener noreferrer">verify-audio-sync</a>、<a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/src/verify-auto-complete.cjs" target="_blank" rel="noopener noreferrer">verify-auto-complete</a>，全部用 <code>node:assert/strict</code>，不需要浏览器，也不需要依赖。</p>
+
+  <p>它们怎么测动画？把动画模型当纯函数调：存下每个角色上一帧的坐标，推进一帧，断言位移大于零、不超过某个阈值；音频那组用「静默记录器」把事件收下来，断言事件顺序与剧情点一一对应。</p>
+
+  <p>这比截图肉眼看靠谱得多。动画 bug 大多是「某帧卡住」「某个角色不动了」「音效比画面早半拍」，这些用截图看不出来，用断言一行就能抓。</p>
+
+  <h2>六、山间铁路：一套可以照着走的长动画</h2>
+
+  <p>目录里最有教学价值的是 <a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/mountain-railway/index.html" target="_blank" rel="noopener noreferrer">mountain-railway/</a>。它没有只给成品，而是给了五个阶段的源码：<code>01-train</code> 先让火车跑起来，<code>02-track</code> 加铁轨和钉道工，<code>03-crew</code> 加施工队，<code>04-interactions</code> 加交互，<code>05-day-to-night</code> 从清晨开到夜色。一路加功能，每步都能单独打开。</p>
+
+  <p>配套的 <a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/mountain-railway/prompts.txt" target="_blank" rel="noopener noreferrer">prompts.txt</a> 是六段可直接复用的提示词，粒度细到「气泡在 50% 时显示 50」「空格暂停、R 重新发车」。这种把需求写成可验收条件的方式，比自己憋一版然后反复返工快得多。</p>
+
+  <h2>收尾</h2>
+
+  <p>这套东西真正值钱的不是画风，是三个判断：进度应该驱动剧情而不是自己播放；像素风的关键是关掉插值；动画要能被断言，才敢改。</p>
+
+  <p>出处说清楚：这是 <a href="https://github.com/Nero0001-wei" target="_blank" rel="noopener noreferrer">Nero0001-wei</a> 的第三方开源项目，仓库没有 LICENSE，第三方参考作品的来源写在 <a href="https://github.com/Nero0001-wei/playful-loading-bars/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">THIRD_PARTY_NOTICES.md</a> 里。要拿去商用或者嵌进产品，先看那份说明，再去 issue 里问一句，比自己猜稳妥。</p>
+
+  </div>
+</article>
+
+<!-- 评论区 -->
+<section class="comments" id="comments" data-slug="pixel-loading-animation"></section>
+<script src="../assets/js/comments.js?v=20261111a" defer></script>
+
+<footer class="site-footer">
+  <p>© 2026 我的博客 · 所有数据本地存储 · 不追踪、不收集</p>
+</footer>
+<script src="/assets/js/nav-mobile.js" defer></script>
+</body>
+</html>
