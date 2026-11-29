@@ -1,0 +1,3037 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#eaece3">
+<link rel="icon" href="data:,">
+<title>云岭邮路 · 山间铁路加载动画</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light}
+html,body{margin:0;min-height:100%;background:#eaece3}
+body{min-height:100svh;display:grid;place-items:center;font-family:"PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+main{
+ --bar-width:min(92vw,1000px);
+ --base-rim:clamp(4px,calc(.48vw + 1px),7px);
+ --rim:calc(2.5 * var(--base-rim));
+ /* Grow both sides outwards, keeping the railway at its original scale. */
+ width:min(100vw,calc(var(--bar-width) + 2 * (var(--rim) - var(--base-rim))));
+}
+.capsule{padding:calc(var(--rim) - 1px);border:1px solid #a4ac99;border-radius:9999px;background:linear-gradient(#fff9e7,#ebe8d5 50%,#c9d0bb);box-shadow:inset 0 1px 0 #fffdf1,inset 0 -1px 0 #a9b39e,0 8px 12px -10px #43574199;user-select:none;-webkit-user-select:none}
+.scene{position:relative;width:100%;aspect-ratio:4;border-radius:9999px;background:#e4cdaf;overflow:hidden;overflow:clip;clip-path:inset(0 round 9999px);touch-action:pan-y;isolation:isolate}
+.scene::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px #4158496b,inset 0 2px 1px #fff9e03b;pointer-events:none}
+.world{position:absolute;top:0;left:0;transform-origin:0 0}
+#painting{width:100%;height:100%;display:block;image-rendering:pixelated}
+.verge{position:absolute;top:0;height:100%;width:auto;image-rendering:pixelated;pointer-events:none}
+.west{right:100%}.east{left:100%}
+.hit{position:absolute;padding:0;margin:0;border:0;border-radius:2px;background:transparent;cursor:pointer;color:inherit;touch-action:pan-y}
+.hit:focus-visible{outline:2px dashed #ffdd88;outline-offset:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:650px){main{--bar-width:94vw}.scene{aspect-ratio:3.35}}
+@media(max-width:460px){.scene{aspect-ratio:3.05}}
+@media(max-height:360px) and (min-width:651px){main{--bar-width:min(92vw,1000px,calc((100svh - 24px)*3.9))}}
+</style>
+</head>
+<body>
+<main aria-label="山间铁路加载动画">
+ <article class="capsule">
+  <div class="scene" aria-label="山间铁路互动场景" aria-describedby="instructions">
+   <div class="world">
+    <canvas class="verge west" width="44" height="254" aria-hidden="true"></canvas>
+    <canvas class="verge east" width="44" height="254" aria-hidden="true"></canvas>
+    <canvas id="painting" width="800" height="254" role="progressbar" aria-label="铁路铺设进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="percent">0%</span></canvas>
+    <button class="hit" data-hit="whistle" aria-label="拉响汽笛"></button>
+    <button class="hit" data-hit="mail" aria-label="从邮车放纸飞机"></button>
+    <button class="hit" data-hit="driver" aria-label="和司机打招呼"></button>
+    <button class="hit" data-hit="postman" aria-label="点邮差跳一下"></button>
+    <button class="hit" data-hit="child" aria-label="点站台上的孩子跳一下"></button>
+    <button class="hit" data-hit="worker" aria-label="和钉道工打招呼"></button>
+    <button class="hit" data-hit="aligner" aria-label="看校轨工撬轨"></button>
+    <button class="hit" data-hit="ballast" aria-label="看铺砟工铲碎石"></button>
+    <button class="hit" data-hit="sleeper" aria-label="看枕木工扛木枕"></button>
+    <button class="hit" data-hit="flagger" aria-label="和领班挥旗致意"></button>
+    <button class="hit" data-hit="crane" aria-label="点亮铺枕吊机警示灯"></button>
+    <button class="hit" data-hit="tamper" aria-label="让捣固机加振"></button>
+    <button class="hit" data-hit="signal" aria-label="扳动信号臂"></button>
+    <button class="hit" data-hit="station" aria-label="敲响站铃"></button>
+    <button class="hit" data-hit="bird" aria-label="招呼山雀邮使"></button>
+    <button class="hit" data-hit="replay" aria-label="重新发车" hidden></button>
+   </div>
+  </div>
+ </article>
+ <p id="instructions" class="sr">点人物让他跳起来。点车头鸣笛，点邮车放纸飞机，也可以点铺枕吊机、捣固机、山雀、信号臂或车站。长按场景可加速。空格暂停，M 切换声音，R 重新发车。星灯升起后可以点车头上方的百分比气泡重新发车。</p>
+ <span class="sr" id="arrival" role="status"></span>
+</main>
+<script>
+/* The viaduct is laid out in the same world coordinates as the train and the scenery. */
+const Rail = (() => {
+  const startX = 158, endX = 682;
+  const trackY = () => 163;
+  const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+  function smooth(a, b, x) {
+    const u = clamp((x - a) / (b - a));
+    return u * u * (3 - 2 * u);
+  }
+  function pixelLine(ctx, x0, y0, x1, y1, color) {
+    if (!Number.isFinite(x0+y0+x1+y1)) return;
+    x0 = Math.round(x0); y0 = Math.round(y0);
+    x1 = Math.round(x1); y1 = Math.round(y1);
+    const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    ctx.fillStyle = color;
+    for (;;) {
+      ctx.fillRect(x0, y0, 1, 1);
+      if (x0 === x1 && y0 === y1) return;
+      const e = 2 * err;
+      if (e >= dy) { err += dy; x0 += sx; }
+      if (e <= dx) { err += dx; y0 += sy; }
+    }
+  }
+  // Tint opaque artwork in isolation so lamplight and sky keep their own colours.
+  let lightLayer;
+  function inDaylight(ctx,s,draw) {
+    const dawn=.12*(1-smooth(0,.34,s.p));
+    const sunset=.16*smooth(.56,.75,s.p)*(1-smooth(.77,.90,s.p));
+    const blue=.43*s.night;
+    if(dawn+sunset+blue<.002) {draw(ctx,s);return;}
+    if(!lightLayer) {
+      const buffer=document.createElement('canvas');
+      buffer.width=800;buffer.height=254;
+      lightLayer=buffer.getContext('2d');
+    }
+    const layer=lightLayer;
+    layer.clearRect(0,0,800,254);
+    layer.save();draw(layer,s);layer.restore();
+    layer.save();layer.globalCompositeOperation='source-atop';
+    if(dawn+sunset>.001) {
+      layer.fillStyle=s.p<.5?'#e4ac8e':'#df915d';
+      layer.globalAlpha=dawn+sunset;layer.fillRect(0,0,800,254);
+    }
+    if(blue>.001) {
+      layer.fillStyle='#162c47';layer.globalAlpha=blue;layer.fillRect(0,0,800,254);
+    }
+    layer.restore();ctx.drawImage(layer.canvas,0,0);
+  }
+  return { startX, endX, trackY, clamp, smooth, pixelLine, inDaylight };
+})();
+
+const RailWorks = (() => {
+  const {trackY, pixelLine: line, smooth} = Rail;
+  const signalX = 306;
+  const terminalApron = 737;
+  const tieSpacing = 9, firstTie = 2;
+  const lastStationTie = firstTie + tieSpacing * Math.floor((terminalApron - 5 - firstTie) / tieSpacing);
+  let roadbed, gravel, sleepers, sleeper, laidTrack;
+  function viaduct() {
+    const c = document.createElement('canvas');
+    c.width = 800; c.height = 254;
+    const g = c.getContext('2d');
+    const brick = ['#c28465','#d29470','#bb7d60','#d09774'];
+    g.save();
+    g.translate(0,6); // Set the masonry cornice below the toe of the ballast.
+    // Six masonry arches. Each arch has a shaded inner vault and a ring of cut stones.
+    for (let x = 273; x < 513; x++) {
+      const y = trackY(x), dx = ((x - 273) % 40) - 19.5;
+      const v = Math.max(0, 1 - (dx / 16.5) ** 2);
+      const height = Math.abs(dx) > 16.5 ? 90 : Math.round(37 - 25 * Math.sqrt(v));
+      g.fillStyle = '#905e51'; g.fillRect(x, y + 5, 1, height + 5);
+      g.fillStyle = brick[Math.floor((x - 273) / 40) % 4]; g.fillRect(x, y + 5, 1, height);
+      if (height < 80) {
+        g.fillStyle = '#f3c693'; g.fillRect(x, y + height + 1, 1, 3);
+        g.fillStyle = '#ae715b'; g.fillRect(x, y + height + 4, 1, 1);
+      } else {
+        const k = (x - 273 + 3) % 40;
+        g.fillStyle = k < 3 ? '#dfaa7e' : '#ac7260'; g.fillRect(x, y + 26, 1, 63);
+      }
+      if (x % 13 === 2 && height > 22) {
+        g.fillStyle = '#b37b61'; g.fillRect(x, y + 9, 1, 3);
+      }
+    }
+    for (let span = 0; span < 6; span++) {
+      const mid = 292.5 + span * 40, y = trackY(mid);
+      for (let j = 1; j <= 9; j++) {
+        const a = (j / 10) * Math.PI;
+        const x = mid + 17 * Math.cos(a);
+        const inner = y + 37 - 25 * Math.sin(a);
+        line(g,x,inner + 4,x + Math.cos(a) * 2,inner + 1 - Math.sin(a) * 2,'#ab735b');
+      }
+      const px = Math.round(mid - 20);
+      for (let row = 0; row < 7; row++) {
+        const by = y + 29 + row * 8;
+        g.fillStyle = '#a9715d'; g.fillRect(px - 2, by, 6, 1);
+        g.fillStyle = '#d19872'; g.fillRect(px + (row % 2 ? 0 : 2), by + 1, 1, 4);
+      }
+      g.fillStyle = '#f0c491'; g.fillRect(Math.floor(mid) - 1, y + 11, 4, 4);
+    }
+    for (let x = 272; x <= 513; x++) {
+      const y = trackY(x);
+      g.fillStyle = '#784f50'; g.fillRect(x,y + 7,1,2);
+      g.fillStyle = '#e7af7b'; g.fillRect(x,y + 5,1,2);
+      g.fillStyle = '#a57460'; g.fillRect(x,y + 4,1,1);
+    }
+    g.restore();
+    // Slim green iron parapet on the far side of the bridge.
+    line(g,274,trackY(274) - 17,512,trackY(512) - 17,'#506e62');
+    for (let x = 274; x < 513; x += 13) {
+      g.fillStyle = '#476a60'; g.fillRect(x,trackY(x) - 17,1,10);
+    }
+    return c;
+  }
+  function telegraph(g, xs) {
+    xs.forEach((x,i) => {
+      const y = trackY(x), top = y - 30 + (i % 2) * 4;
+      g.fillStyle = '#5c665a'; g.fillRect(x,top,2,y - top + 1);
+      g.fillStyle = '#c09a6a'; g.fillRect(x,top + 3,1,16);
+      g.fillStyle = '#736e58'; g.fillRect(x - 4,top + 2,10,2);
+      for (const d of [-3,4]) {
+        g.fillStyle = '#467269'; g.fillRect(x + d,top,2,2);
+        g.fillStyle = '#c2d2a5'; g.fillRect(x + d,top - 1,2,1);
+      }
+      if (!i) return;
+      const last = xs[i-1], prevTop = trackY(last) - 30 + ((i-1) % 2) * 4;
+      for (let j=last;j<x;j++) {
+        const u=(j-last)/(x-last);
+        const height=Math.round(prevTop + (top-prevTop)*u + 16*u*(1-u));
+        g.fillStyle='#60766a'; g.fillRect(j,height,1,1);
+      }
+    });
+  }
+  function drawEarth(g) {
+    // The mountain road is compacted ochre earth. A softer verge survives outside the masonry crossing.
+    for(let x=0;x<800;x++){
+      const y=trackY(x), deck=x>=273 && x<513;
+      const top=deck ? -10 : -10+Math.round(0.85*Math.sin(x*.042)+0.45*Math.sin(x*.118));
+      const foot=deck ? 9 : 8+Math.round(0.65*Math.sin(x*.053+1));
+      g.fillStyle='#aa906f';g.fillRect(x,y+top,1,foot-top+1);
+      g.fillStyle='#ccad85';g.fillRect(x,y+top,1,foot-top-1);
+      // Broad patches alternate between wheel-worn clay and the softer edge of the path.
+      const inset=Math.round(1.5+1.5*Math.sin(x*.046)+Math.sin(x*.016+2));
+      g.fillStyle='#d4b78e';g.fillRect(x,y+top+2+inset,1,Math.max(1,6-inset));
+    }
+    // Stable, unevenly spaced chips of stone, never crosswise bars or a continuous bright rim.
+    let seed=0x9e3779b9;
+    const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    for(let x=1;x<798;x+=3+Math.floor(random()*15)){
+      const y=trackY(x)-8+Math.floor(random()*14), size=random();
+      g.fillStyle=size>.82?'#a69778':'#bba07e';
+      g.fillRect(x,y,size>.58?3:1,1);
+      if(size>.82){g.fillStyle='#e5cc9f';g.fillRect(x,y-1,2,1);}
+    }
+    for(let x=12;x<799;x+=17+Math.floor(random()*28)){
+      if(x>=269 && x<=515)continue;
+      const y=trackY(x)+8;
+      g.fillStyle='#888a69';g.fillRect(x,y,3,1);
+      g.fillStyle='#97a079';g.fillRect(x+1,y-1,1,2);
+    }
+  }
+  function makeTrackLayers() {
+    roadbed=viaduct();
+    gravel=roadbed.cloneNode();sleepers=roadbed.cloneNode();laidTrack=roadbed.cloneNode();
+    const base=roadbed.getContext('2d'), ballast=gravel.getContext('2d');
+    const timber=sleepers.getContext('2d'),steel=laidTrack.getContext('2d');
+    telegraph(base,[25,127,239]);telegraph(base,[537,626]);
+    // A service apron widens beside the platform, giving the crew a place to step aside.
+    for(let x=678;x<800;x++){
+      const top=trackY()+7, depth=3+Math.min(15,Math.floor((x-678)/3));
+      base.fillStyle='#baaa8c';base.fillRect(x,top,1,depth);
+      base.fillStyle='#c7b898';base.fillRect(x,top+depth-2,1,2);
+      base.fillStyle=x%19===4?'#766f60':'#8e8370';base.fillRect(x,top+depth,1,3);
+      if(depth>7 && x%31===8){base.fillStyle='#a5987e';base.fillRect(x,top+4,3,1);}
+      if(depth>13 && x%23===11){base.fillStyle='#d1c2a2';base.fillRect(x,top+depth-6,3,1);}
+    }
+    drawEarth(base);
+
+    const y=trackY();
+    // Broad shoulders of crushed stone make the newly graded line stand out from the ochre road.
+    ballast.fillStyle='#505b56';ballast.fillRect(0,y-12,terminalApron,23);
+    ballast.fillStyle='#8c9486';ballast.fillRect(0,y-12,terminalApron,16);
+    ballast.fillStyle='#737d73';ballast.fillRect(0,y+4,terminalApron,5);
+    let seed=0x28ad34c7;
+    const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    const stone=['#606d66','#aab09a','#828a7c','#65716c','#b8baa2'];
+    for(let x=0;x<terminalApron;x+=2){
+      const back=y-12-Math.round(rand()),toe=y+8+Math.round(rand());
+      ballast.fillStyle='#a1a692';ballast.fillRect(x,back,2,2);
+      ballast.fillStyle='#606c62';ballast.fillRect(x,toe,2,2);
+      for(let row=0;row<4;row++){
+        const py=back+2+row*4+Math.floor(rand()*3);
+        ballast.fillStyle=stone[Math.floor(rand()*stone.length)];
+        ballast.fillRect(x,py,1+Math.floor(2*rand()),1);
+      }
+    }
+    sleeper=document.createElement('canvas');sleeper.width=10;sleeper.height=19;
+    const tie=sleeper.getContext('2d'), grain=['#dba877','#bd8659','#9b6949','#825b43','#5a4b40'];
+    for(let d=0;d<grain.length;d++)line(tie,5+d,0,d,17,grain[d]);
+    tie.fillStyle='#5b493e';tie.fillRect(0,18,5,1);
+    tie.fillStyle='#cf9a68';tie.fillRect(1,16,2,1);
+    for(let x=firstTie;x<=lastStationTie;x+=tieSpacing)timber.drawImage(sleeper,x-4,y-11);
+    // Each rail has a polished running face, a dark web and a narrow rolled foot.
+    steel.fillStyle='#d3dfcd';steel.fillRect(0,y-10,terminalApron,2);
+    steel.fillStyle='#40534f';steel.fillRect(0,y-8,terminalApron,2);
+    steel.fillStyle='#ffe6b4';steel.fillRect(0,y-1,terminalApron,2);
+    steel.fillStyle='#4b5f5d';steel.fillRect(0,y+1,terminalApron,2);
+    steel.fillStyle='#334843';steel.fillRect(0,y+3,terminalApron,1);
+    for(let x=firstTie;x<=lastStationTie;x+=tieSpacing){
+      steel.fillStyle='#3f504b';steel.fillRect(x+2,y-7,4,2);
+      steel.fillStyle='#a4ada0';steel.fillRect(x+3,y-7,2,1);
+      steel.fillStyle='#43534d';steel.fillRect(x-2,y+3,4,2);
+      steel.fillStyle='#c1b28e';steel.fillRect(x-1,y+3,2,1);
+    }
+    // The joints of the far rail are staggered against those nearest the viewer.
+    for(let x=34;x<terminalApron;x+=63){
+      steel.fillStyle='#748782';steel.fillRect(x+18,y-10,1,2);
+      steel.fillStyle='#918e79';steel.fillRect(x,y-1,1,2);
+      steel.fillStyle='#798781';steel.fillRect(x-4,y+1,9,2);
+      steel.fillStyle='#e0d5af';steel.fillRect(x-3,y+1,1,1);steel.fillRect(x+3,y+1,1,1);
+    }
+  }
+
+  function layingX(s) {
+    const clearance=76;
+    return s.engineX+clearance-(Rail.endX+clearance-terminalApron)*smooth(.78,1,s.p);
+  }
+  function frontX(s) {
+    return Math.round(layingX(s));
+  }
+  function tiePlacement(s) {
+    // The boom works one sleeper ahead of the steel. Sharing this continuous
+    // position with the machine keeps the transported and installed timbers coincident.
+    const position=(layingX(s)+tieSpacing-firstTie)/tieSpacing;
+    const index=Math.floor(position);
+    const lastX=Math.min(lastStationTie,firstTie+index*tieSpacing);
+    return {lastX,nextX:lastX+tieSpacing,phase:position-index,hasNext:lastX<lastStationTie};
+  }
+  function reveal(g,layer,width) {
+    g.drawImage(layer,0,0,width,layer.height,0,0,width,layer.height);
+  }
+  function railbed(g,s) {
+    if (!roadbed) makeTrackLayers();
+    g.drawImage(roadbed,0,0);
+    const front=Math.min(terminalApron,frontX(s));
+    const {lastX}=tiePlacement(s);
+    reveal(g,gravel,Math.min(terminalApron,front+15));
+    // Adjacent diagonal timbers overlap in x. Stop before the first pixel of the next
+    // timber and add the complete last sleeper so its far end stays intact.
+    reveal(g,sleepers,lastX+tieSpacing-4);
+    g.drawImage(sleeper,lastX-4,trackY()-11);
+    const fitting=s.p>0 && s.p<.995;
+    reveal(g,laidTrack,fitting?front-7:front);
+    if (fitting) {
+      // Only the loose end is held a pixel or two high. It beds flat as the hammer lands.
+      const hammer=Math.sin((s.engineX-Rail.startX)*.31);
+      const lift=1.7*(1-smooth(-.5,.78,hammer));
+      for (let i=0;i<7;i++) {
+        const x=front-7+i, y=trackY(x)-10;
+        g.drawImage(laidTrack,x,y,1,15,x,y-Math.round(lift*i/6),1,15);
+      }
+      if (hammer>.93 && s.fx.worker>1.13) {
+        const x=front+1,y=trackY(x)-2;
+        g.fillStyle='#fff1c6';g.fillRect(x-1,y,3,1);g.fillRect(x,y-1,1,3);
+      }
+    }
+  }
+  function isClear(s) {
+    if (s.fx.signal<2.5 && s.manualSignal!==null) return s.manualSignal;
+    return s.engineX>=signalX-55 && s.engineX<signalX+150;
+  }
+  function beforeSignal(s) {return s.engineX+33<signalX;}
+  function signal(g,s) {
+    const x=signalX, y=trackY(x)-1;
+    const clear=isClear(s);
+    const angle = clear ? .60 : -.08;
+    const a = s.fx.signal;
+    const bounce = a<.65 ? Math.sin(a*24)*Math.exp(-a*6)*.24 : 0;
+    const tipX=x+Math.round(Math.cos(angle+bounce)*14),tipY=y-32-Math.round(Math.sin(angle+bounce)*14);
+    g.fillStyle='#3f534f';g.fillRect(x-4,y-1,9,3);g.fillRect(x-2,y-30,4,30);
+    g.fillStyle='#c4ba92';g.fillRect(x-1,y-28,2,8);g.fillRect(x-1,y-13,2,9);
+    g.fillStyle='#253f3d';g.fillRect(x-4,y-36,8,11);
+    g.fillStyle='#edcca0';g.fillRect(x-3,y-35,6,1);
+    const lamp=clear?'#b8ea90':'#ff9962';
+    g.fillStyle=lamp;g.fillRect(x-1,y-32,3,3);
+    for(let h=0;h<4;h++) line(g,x+2,y-35+h,tipX,tipY-3+h,h===0?'#ffe1ad':'#ad5142');
+    line(g,tipX-3,tipY-4,tipX-3,tipY-1,'#ffe0ac');
+    for (let i=0;i<6;i++) {g.fillStyle='#7b8370';g.fillRect(x-4,y-23+i*4,3,1);}
+  }
+  function hit() {return {id:'signal',x:signalX-6,y:trackY(signalX)-44,w:24,h:42};}
+  function feedback(g,s,point) {
+    const age=s.fx.track;
+    if (age<.8 && point) {
+      for(let i=0;i<7;i++) {
+        const dx=(i-3)*6.5,dy=-(8+((i*7)%13));
+        const x=Math.round(point.x+dx*age),y=Math.round(point.y+dy*age+30*age*age);
+        g.fillStyle=i%3?'#ddae70':'#fff1c5';g.fillRect(x,y,age<.3?2:1,1);
+      }
+    }
+  }
+  return {railbed,signal,hit,feedback,isClear,beforeSignal,frontX,layingX,tiePlacement};
+})();
+
+</script>
+<script>
+// Pixel sky behind the transparent mountain silhouettes. The train and the sun share a clock.
+const RailSky = (() => {
+  const {clamp,smooth}=Rail;
+  const width=800,height=254;
+  // The samples occupy the visible band from zenith down to the mountain passes.
+  const hours=[
+    {at:0,    sky:['#a59fb7','#dbabb5','#f7c5ae','#ffdbac','#ffdeb2'], cloud:'#f5d6c0',edge:'#ffe9c7'},
+    {at:.19,  sky:['#a5bbc9','#c6d1ca','#e4dfc1','#f3e6c3','#f1e1c5'], cloud:'#e8e0c9',edge:'#fff0d3'},
+    {at:.44,  sky:['#69afc9','#91c9d6','#b8dce0','#d7e9df','#e6ecdc'], cloud:'#e1edef',edge:'#fff7df'},
+    {at:.63,  sky:['#83b4c5','#b1c9ca','#d5d7bf','#eee1b7','#f2deaf'], cloud:'#e3ddd0',edge:'#fff0cc'},
+    {at:.79,  sky:['#8e8fae','#c595aa','#f0ad91','#ffcf94','#f7ce9d'], cloud:'#ca9696',edge:'#ffd4a6'},
+    {at:.86,  sky:['#525a81','#887b9a','#c1959f','#e9afa2','#e7baaa'], cloud:'#897e97',edge:'#e7b9b1'},
+    {at:.94,  sky:['#18243e','#243551','#364761','#4b586c','#5e6875'], cloud:'#3a4862',edge:'#535c72'}
+  ];
+  const sampleRows=[0,28,61,96,height];
+  const skyPlates=[];
+  function plate(i) {
+    if(skyPlates[i])return skyPlates[i];
+    const canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=height;
+    const g=canvas.getContext('2d'),gradient=g.createLinearGradient(0,0,0,height);
+    sampleRows.forEach((y,j)=>gradient.addColorStop(y/height,hours[i].sky[j]));
+    g.fillStyle=gradient;g.fillRect(0,0,width,height);
+    skyPlates[i]=canvas;
+    return canvas;
+  }
+  function sunAt(progress) {
+    const p=clamp(progress), apex=.44, a=(p-apex)/apex;
+    return {
+      x:48+704*Math.sin(Math.PI*.5*p),
+      y:17+(p<apex?51:66)*a*a,
+      r:12+5*Math.min(1,a*a)
+    };
+  }
+  function nightAt(p) {return smooth(.765,.94,p);}
+
+  function mixInk(a,b,t) {
+    const x=parseInt(a.slice(1),16), y=parseInt(b.slice(1),16);
+    const channel=shift=>Math.round(((x>>>shift)&255)*(1-t)+((y>>>shift)&255)*t);
+    return 'rgb('+channel(16)+','+channel(8)+','+channel(0)+')';
+  }
+  const glows=new Map();
+  function glow(color) {
+    if(glows.has(color))return glows.get(color);
+    const canvas=document.createElement('canvas'),radius=56;
+    canvas.width=canvas.height=2*radius+1;
+    const g=canvas.getContext('2d'),halo=g.createRadialGradient(radius,radius,8,radius,radius,radius);
+    halo.addColorStop(0,'rgba('+color+',.66)');
+    halo.addColorStop(.39,'rgba('+color+',.28)');
+    halo.addColorStop(1,'rgba('+color+',0)');
+    g.fillStyle=halo;g.fillRect(0,0,canvas.width,canvas.height);
+    glows.set(color,canvas);return canvas;
+  }
+  function disc(g,x,y,r,ink) {
+    g.fillStyle=ink;
+    for(let dy=-r;dy<=r;dy++) {
+      const w=Math.floor(Math.sqrt(r*r-dy*dy));
+      g.fillRect(x-w,y+dy,2*w+1,1);
+    }
+  }
+  function sunlight(g,p) {
+    // From here on the entire sun is behind the western ridge, including the upper limb.
+    if(p>=.895)return;
+    const pos=sunAt(p), x=Math.round(pos.x), y=Math.round(pos.y), r=Math.round(pos.r);
+    const warm=p<.44?1-smooth(.04,.36,p):smooth(.54,.79,p);
+    const sunset=smooth(.60,.84,p);
+    g.globalAlpha=.28*(1-warm)*(1-smooth(.83,.895,p));
+    g.drawImage(glow('255,250,202'),x-56,y-56);
+    g.globalAlpha=.9*warm*(1-smooth(.83,.895,p));
+    g.drawImage(glow('255,192,109'),x-56,y-56);
+    g.globalAlpha=1;
+    const face=mixInk('#fff6cf',p<.44?'#ffcd88':'#ffa36d',warm);
+    const rim=mixInk('#e9eee0',p<.44?'#f6ba82':'#e38e6e',warm);
+    disc(g,x,y,r,rim);disc(g,x,y-1,r-1,face);
+    // A warmer lower limb and a few narrow bands through the low-altitude haze.
+    if(warm>.22) {
+      g.globalAlpha=warm*.65;
+      g.fillStyle=mixInk('#f6b87f','#eb956e',sunset);
+      for(let dy=Math.floor(r*.43);dy<r;dy++){
+        const w=Math.floor(Math.sqrt((r-1)*(r-1)-dy*dy));
+        if(w>0)g.fillRect(x-w,y+dy,2*w+1,1);
+      }
+      g.fillStyle=mixInk('#fbd5b1','#f5baa2',sunset);
+      g.fillRect(x-1,y+Math.round(r*.48),Math.round(r*.86),1);
+      g.fillRect(x-Math.round(r*.83),y+Math.round(r*.62),Math.round(r*.74),1);
+      g.globalAlpha=1;
+    }
+  }
+
+  // Open asymmetric crescent. The unlit part is transparent and keeps the surrounding sky colour.
+  function moonlight(g,p) {
+    const visible=smooth(.855,.96,p);
+    if(!visible)return;
+    const x=Math.round(777-7*visible),y=Math.round(57-32*visible),r=9;
+    g.globalAlpha=.22*visible;
+    g.drawImage(glow('159,202,223'),x-23,y-23,47,47);
+    g.globalAlpha=visible;
+    for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+      const d=dx*dx+dy*dy,shadow=(dx-4)*(dx-4)+(dy+3)*(dy+3);
+      if(d>r*r||shadow<r*r)continue;
+      g.fillStyle=d>59?'#b9cee0':dy>4?'#dce3d8':'#f5e9c8';
+      g.fillRect(x+dx,y+dy,1,1);
+    }
+    g.globalAlpha=1;
+  }
+  const stars=(()=>{
+    let seed=39227;const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+    return Array.from({length:70},()=>({x:Math.round(rand()*798),y:3+Math.round(rand()*84),n:rand()}));
+  })();
+  function starlight(g,p) {
+    const dark=nightAt(p);
+    if(dark<=0)return;
+    for(const star of stars){
+      const alpha=smooth(.15+.56*star.n,.92,dark)*(.30+.58*star.n);
+      if(alpha<.015)continue;
+      g.globalAlpha=alpha;g.fillStyle=star.n>.80?'#f5e7c1':'#cad9e0';
+      g.fillRect(star.x,star.y,star.n>.94?2:1,1);
+      if(star.n>.973){g.globalAlpha=alpha*.5;g.fillRect(star.x,star.y-1,1,3);}
+    }
+    g.globalAlpha=1;
+  }
+
+  const wisps=[[18,38,30,.36],[153,44,44,.22],[251,24,57,.39],[324,47,22,.24],
+    [436,39,35,.29],[584,24,47,.40],[677,52,58,.27],[754,16,19,.48]];
+  function cloudBand(g,s,body,brim) {
+    const drift=s.reduced?8*s.p:16*s.p+2*Math.sin(s.t*.075);
+    const opacity=1-.56*nightAt(s.p);
+    for(const [base,y,w,k] of wisps) {
+      const x=base+Math.round(drift*(.4+k));
+      g.globalAlpha=.80*opacity;g.fillStyle=body;
+      g.fillRect(x,y,w,1);g.fillRect(x+Math.round(w*.13),y-1,Math.round(w*.74),1);
+      g.fillRect(x+Math.round(w*.3),y-2,Math.round(w*.4),1);
+      g.fillRect(x+Math.round(w*.79),y+2,Math.round(w*.32),1);
+      g.globalAlpha=.82*opacity;g.fillStyle=brim;
+      g.fillRect(x+Math.round(w*.06),y+1,Math.round(w*.63),1);
+      g.fillRect(x+Math.round(w*.42),y-3,Math.round(w*.19),1);
+    }
+    g.globalAlpha=1;
+  }
+  function draw(ctx,s) {
+    const p=clamp(s.p);
+    let i=0;while(i<hours.length-2 && p>hours[i+1].at)i++;
+    const a=hours[i],b=hours[i+1],blend=smooth(a.at,b.at,p);
+    ctx.save();
+    ctx.drawImage(plate(i),0,0);
+    if(blend>0){ctx.globalAlpha=blend;ctx.drawImage(plate(i+1),0,0);ctx.globalAlpha=1;}
+    starlight(ctx,p);sunlight(ctx,p);moonlight(ctx,p);
+    cloudBand(ctx,s,mixInk(a.cloud,b.cloud,blend),mixInk(a.edge,b.edge,blend));
+    ctx.restore();
+  }
+  return {draw,sunAt,nightAt};
+})();
+
+</script>
+<script>
+/* Static print layers are drawn on pixel grids once; water, birds and chimney smoke stay live. */
+const RailScenery = (() => {
+  const width = 800, height = 254;
+  // Left- and right-facing facets are painted separately so the evening sun can
+  // pick out the opposite face without changing the mountain or forest silhouettes.
+  const morning = {
+    back:'#d5c3b0', backLight:'#e5c9ad', far:'#aeb2ad', farLight:'#d3bfaa',
+    mass:'#8b9094', shade:'#727e89', deep:'#5e7182', face:'#d6ad90',
+    rockLight:'#e8bc95', snow:'#ffe3af', snowShade:'#c0afb0', snowDeep:'#95a2b0',
+    ridge:'#879a94', ridgeLight:'#aaa994', dale:'#b4b6a6',
+    middle:'#557e78', midLight:'#779487', midPine:'#648276',
+    pine:'#4a6d63', pineHi:'#70826d', pineDeep:'#385958',
+    wood:'#7c5749', wall:'#e4c39a', roof:'#b66b4f', window:'#596f70',
+    meadow:'#8d9972', meadowHi:'#b4aa7c', grass:'#b7ac7c', grassShade:'#70806a',
+    field:'#99a07d', path:'#d4b993',
+    crag:'#596f6c', cragHi:'#899079', cragShade:'#415c5d', cragDark:'#324d50',
+    waterFar:'#91ada9', water:'#719994', waterShade:'#557d80', foam:'#d2d6b9',
+    spray:'#c1cfc2', ripple:'#b7c9b7', smoke:'#f1ddc5', bird:'#617d7b',
+    fore:'#304d49', foreHi:'#5e7060', foreWarm:'#ad9668', needle:'#819478'
+  };
+  const noon = {
+    back:'#b1cbd0', backLight:'#d2ded6', far:'#92b6b8', farLight:'#b4d0c7',
+    mass:'#6c938e', shade:'#548286', deep:'#3d6e78', face:'#99b6a4',
+    rockLight:'#b2c5ad', snow:'#f6f4d8', snowShade:'#c8ded1', snowDeep:'#9ebfbd',
+    ridge:'#76a097', ridgeLight:'#96b7a7', dale:'#a4c4af',
+    middle:'#4b7d74', midLight:'#76a185', midPine:'#51836e',
+    pine:'#427463', pineHi:'#769268', pineDeep:'#365e52',
+    wood:'#795944', wall:'#ecd398', roof:'#af6749', window:'#536a5b',
+    meadow:'#80a474', meadowHi:'#b1b77a', grass:'#b7c38a', grassShade:'#778c62',
+    field:'#9baa73', path:'#c7be90',
+    crag:'#577b6b', cragHi:'#8b9f83', cragShade:'#3d6259', cragDark:'#304f49',
+    waterFar:'#87bbb2', water:'#549c99', waterShade:'#387878', foam:'#d4e9d0',
+    spray:'#b1d6cb', ripple:'#a8cec3', smoke:'#e7eddb', bird:'#527975',
+    fore:'#2c5046', foreHi:'#53735e', foreWarm:'#a59661', needle:'#819974'
+  };
+  const sunset = {
+    fromRight:true,
+    back:'#d5a893', backLight:'#dcb69b', far:'#b2949a', farLight:'#ceaa9b',
+    mass:'#9b8c92', shade:'#c29581', deep:'#ac8580', face:'#788394',
+    rockLight:'#9b9a9d', snow:'#e1c2b5', snowShade:'#ffd2a2', snowDeep:'#b39fa7',
+    ridge:'#9a8c92', ridgeLight:'#af9992', dale:'#b7a2a1',
+    middle:'#65767a', midLight:'#839087', midPine:'#6d7b78',
+    pine:'#496261', pineHi:'#78847a', pineDeep:'#394f55',
+    wood:'#674e4b', wall:'#e3bf95', roof:'#b47056', window:'#6e645d',
+    meadow:'#899077', meadowHi:'#b4a178', grass:'#bdac87', grassShade:'#767d70',
+    field:'#98977f', path:'#c9aa89',
+    crag:'#626c71', cragHi:'#958b7f', cragShade:'#4f5963', cragDark:'#3d4a53',
+    waterFar:'#bdaca4', water:'#83999a', waterShade:'#5c7480', foam:'#e2c4ab',
+    spray:'#c0b5af', ripple:'#c5b4a5', smoke:'#f4ceaf', bird:'#736f79',
+    fore:'#344648', foreHi:'#5a6a62', foreWarm:'#9d865f', needle:'#787d67'
+  };
+  const moonlight = {
+    fromRight:true,
+    back:'#4c5d7a', backLight:'#586780', far:'#435674', farLight:'#556b83',
+    mass:'#364d69', shade:'#465b73', deep:'#3e566e', face:'#2d435c',
+    rockLight:'#415a70', snow:'#93a9b8', snowShade:'#748da3', snowDeep:'#5c738b',
+    ridge:'#435974', ridgeLight:'#50667f', dale:'#546a7b',
+    middle:'#304b5b', midLight:'#3c5965', midPine:'#334c57',
+    pine:'#2b434d', pineHi:'#3b535b', pineDeep:'#223942',
+    wood:'#3f424a', wall:'#707278', roof:'#60575d', window:'#434c56',
+    meadow:'#465b5b', meadowHi:'#63726d', grass:'#687671', grassShade:'#3d5052',
+    field:'#52635e', path:'#7a7f77',
+    crag:'#3e535c', cragHi:'#5d6c6b', cragShade:'#2b404b', cragDark:'#213540',
+    waterFar:'#557482', water:'#3e6270', waterShade:'#2a4b5d', foam:'#859fa7',
+    spray:'#698a98', ripple:'#71929d', smoke:'#8c9ba2', bird:'#596d7d',
+    fore:'#1b3039', foreHi:'#344c4d', foreWarm:'#5e6558', needle:'#4b5956'
+  };
+  const lightKeys=[
+    {at:0, palette:morning}, {at:.45, palette:noon},
+    {at:.75, palette:sunset}, {at:.96, palette:moonlight}
+  ];
+
+  function randomStream(seed) {
+    return () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+
+  function rect(c, color, x, y, w, h = 1) {
+    c.fillStyle = color;
+    c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  }
+
+  // Scanline fill keeps even sloping rock faces completely aliased.
+  function shape(c, color, points) {
+    const ys = points.map(v => v[1]);
+    const minY = Math.max(0, Math.ceil(Math.min(...ys)));
+    const maxY = Math.min(height, Math.ceil(Math.max(...ys)));
+    c.fillStyle = color;
+    for (let y = minY; y < maxY; y++) {
+      const at = y + .5, crosses = [];
+      for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+        const [x1, y1] = points[j], [x2, y2] = points[i];
+        if ((at < y1) !== (at < y2)) crosses.push(x1 + (x2 - x1) * (at - y1) / (y2 - y1));
+      }
+      crosses.sort((a,b) => a-b);
+      for (let j = 1; j < crosses.length; j += 2) {
+        const left = Math.ceil(crosses[j-1] - .5);
+        c.fillRect(left, y, Math.ceil(crosses[j] - .5) - left, 1);
+      }
+    }
+  }
+
+  function terrainY(points, x) {
+    for (let i=1; i<points.length; i++) {
+      const [ax, ay] = points[i-1], [bx, by] = points[i];
+      if (x <= bx) return ay + (by-ay)*(x-ax)/(bx-ax);
+    }
+    return points[points.length - 1][1];
+  }
+
+  function land(c, color, path) {
+    shape(c, color, [...path,[path[path.length-1][0], height],[path[0][0], height]]);
+  }
+
+  function textureRidge(points, seed, span, noise) {
+    const random = randomStream(seed), result = [points[0]];
+    for(let i=1; i<points.length; i++){
+      const [ax,ay]=points[i-1],[bx,by]=points[i];
+      for(let x=ax+span; x<bx-2; x+=span) {
+        result.push([x, Math.round(ay + (by-ay) * (x-ax)/(bx-ax) + (random()-.5)*noise)]);
+      }
+      result.push(points[i]);
+    }
+    return result;
+  }
+
+  function mountain(c, pointColor, points, seed = 1, step = 5, noise = 3) {
+    land(c, pointColor, textureRidge(points,seed,step,noise));
+  }
+
+  function pines(c, x, baseline, h, light, dark, fromRight) {
+    const y = Math.round(baseline), n = Math.round(h), mid = Math.round(x);
+    for(let dy=0; dy<n; dy++) {
+      const a=dy/n;
+      let skirt;
+      if(a<.38) skirt=.47*a;
+      else if(a<.60) skirt=.085+.62*(a-.38);
+      else if(a<.80) skirt=.13+.70*(a-.60);
+      else skirt=.17+.80*(a-.80);
+      const l=Math.max(0,Math.round(n*skirt*.87));
+      const r=Math.max(0,Math.round(n*skirt));
+      rect(c,fromRight?dark:light,mid-l,y-n+dy,l+1);
+      if (r) rect(c,fromRight?light:dark,mid+1,y-n+dy,r);
+    }
+    rect(c,dark,mid,y,1,2);
+  }
+
+  function peaks(c,k) {
+    mountain(c,k.back,[[0,89],[22,87],[45,69],[59,73],[83,58],[110,79],[127,76],[162,98],[201,81],[228,83],[251,66],[267,73],[289,56],[311,70],[334,55],[372,78],[395,68],[429,85],[457,68],[478,73],[510,56],[549,77],[581,65],[624,89],[664,72],[681,79],[733,55],[751,64],[777,51],[800,55]],91,6,3);
+    shape(c,k.backLight,[[32,84],[46,69],[57,74],[59,73],[65,70],[83,58],[74,73],[66,76],[61,81],[53,79],[47,77]]);
+    shape(c,k.backLight,[[265,76],[289,56],[307,68],[286,62],[282,69],[277,69],[270,78]]);
+    shape(c,k.backLight,[[310,73],[334,55],[343,60],[338,59],[324,70],[320,69]]);
+    mountain(c,k.far,[[0,75],[21,73],[53,92],[75,88],[112,109],[148,92],[184,87],[222,107],[256,94],[290,109],[334,88],[347,93],[375,71],[390,80],[411,63],[454,85],[497,62],[538,90],[596,77],[625,93],[658,76],[686,85],[727,64],[772,75],[800,65]],25,4,2.6);
+    shape(c,k.farLight,[[329,97],[375,71],[366,84],[359,85],[349,95],[346,93]]);
+    shape(c,k.farLight,[[383,84],[411,63],[403,75],[399,75],[397,80]]);
+    // The large massif has stratified foothills, arêtes, glaciers and snowfields.
+    const outline=[[153,135],[192,127],[213,115],[225,118],[251,99],[262,103],[280,88],[296,95],[324,76],[336,79],[355,66],[370,72],[389,58],[398,65],[410,62],[431,76],[443,71],[457,75],[479,55],[491,55],[510,38],[518,41],[542,21],[554,35],[562,34],[579,52],[587,49],[601,61],[613,68],[627,66],[646,81],[659,74],[678,85],[691,81],[713,91],[734,86],[761,103],[800,96]];
+    mountain(c,k.mass,outline,84,4,2.4);
+    const facets = [
+      [k.face,[[180,137],[251,99],[239,115],[229,119],[224,125]]],
+      [k.shade,[[251,99],[262,103],[275,119],[291,131],[255,116],[239,132],[248,114]]],
+      [k.face,[[252,130],[280,88],[293,94],[288,96],[276,109],[271,110]]],
+      [k.rockLight,[[275,109],[280,88],[287,94],[281,93]]],
+      [k.shade,[[281,89],[296,95],[307,97],[326,119],[303,108],[292,113],[286,105]]],
+      [k.face,[[280,119],[324,76],[333,79],[319,89],[317,94],[305,100]]],
+      [k.face,[[306,118],[355,66],[363,70],[354,76],[347,91],[334,99],[326,110]]],
+      [k.shade,[[355,66],[370,72],[378,85],[399,108],[370,92],[362,91],[354,80],[340,102]]],
+      [k.face,[[339,121],[365,93],[389,58],[394,68],[387,80],[380,83],[370,99],[361,103]]],
+      [k.deep,[[389,58],[398,65],[410,62],[431,76],[438,88],[452,95],[463,111],[426,91],[412,75],[401,79],[392,69],[387,78]]],
+      [k.shade,[[421,106],[443,71],[457,75],[449,80],[440,90],[435,90]]],
+      [k.face,[[380,122],[433,89],[450,84],[479,55],[488,55],[472,70],[464,85],[451,90],[440,100],[430,99],[415,110]]],
+      [k.rockLight,[[429,95],[451,82],[479,55],[486,56],[474,65],[467,77],[460,79],[451,88],[443,89]]],
+      [k.face,[[431,128],[471,90],[494,59],[510,38],[518,41],[513,56],[501,67],[491,86],[481,91],[461,116]]],
+      [k.rockLight,[[459,108],[479,81],[510,38],[505,54],[498,60],[493,71],[480,86],[475,87]]],
+      [k.shade,[[510,38],[518,41],[524,56],[539,67],[545,81],[530,75],[514,59],[504,67],[500,77],[490,86],[502,64]]],
+      [k.face,[[465,125],[497,94],[512,69],[521,54],[542,21],[547,34],[538,52],[532,58],[527,75],[514,85],[509,98],[497,104],[485,117]]],
+      [k.rockLight,[[513,75],[522,54],[542,21],[542,35],[534,48],[533,54],[527,58],[521,69]]],
+      [k.deep,[[542,21],[554,35],[562,34],[580,52],[595,67],[617,84],[630,99],[604,84],[589,78],[574,63],[561,55],[550,41],[544,37],[533,57],[537,43]]],
+      [k.shade,[[562,34],[578,51],[587,49],[596,58],[609,73],[622,87],[603,76],[593,66],[583,65],[574,55],[566,47],[561,49]]],
+      [k.face,[[554,83],[576,63],[587,49],[594,55],[583,65],[579,72],[573,73],[566,82]]],
+      [k.shade,[[623,92],[627,66],[645,80],[660,89],[678,101],[653,92],[636,78]]],
+      [k.face,[[633,102],[646,84],[659,74],[675,84],[661,80],[651,92],[645,93]]]
+    ];
+    for(const [col,points] of facets) shape(c,col,points);
+    const snowfields=[
+      [[466,69],[479,55],[491,55],[510,38],[518,41],[527,34],[522,42],[517,46],[510,43],[508,51],[504,49],[500,55],[495,56],[491,61],[484,59],[479,61],[477,60]],
+      [[513,63],[522,47],[529,34],[542,21],[554,35],[562,34],[579,52],[573,51],[565,43],[560,41],[558,44],[552,39],[548,39],[544,31],[540,34],[538,41],[535,40],[531,49],[527,50],[525,54],[522,52]],
+      [[577,60],[587,49],[598,59],[592,57],[588,54],[583,59],[581,58]],
+      [[342,82],[355,66],[368,72],[360,72],[356,70],[350,77],[349,76]],
+      [[375,74],[389,58],[398,65],[410,62],[421,69],[409,66],[405,69],[399,70],[397,67],[392,68],[389,63],[384,69],[381,69]]
+    ];
+    for (const pts of snowfields) shape(c,k.snow,pts);
+    shape(c,k.snowShade,[[542,21],[554,35],[562,34],[577,50],[566,42],[561,38],[558,41],[550,35],[546,34]]);
+    shape(c,k.snowShade,[[510,38],[518,41],[517,45],[511,42],[507,49]]);
+    shape(c,k.snowDeep,[[535,49],[538,44],[536,52],[529,61],[525,68],[527,60]]);
+    const scree = [
+      [507,58,490,82],[497,74,484,91],[472,75,461,84],[540,58,529,79],
+      [551,47,566,65],[557,55,575,72],[592,71,609,85],[384,78,372,93],
+      [363,79,378,91],[319,91,306,104],[436,93,423,103]
+    ];
+    for (const [ax,ay,bx,by] of scree) {
+      shape(c,k.face,[[ax,ay],[ax+2,ay+2],[bx,by],[bx+2,by-4]]);
+    }
+  }
+
+  function hills(c,k) {
+    const remote=[[0,102],[35,97],[72,111],[98,110],[136,121],[172,116],[208,130],[242,125],[270,133],[309,128],[348,115],[381,119],[414,108],[447,110],[492,93],[531,91],[564,83],[610,98],[638,90],[679,105],[709,95],[746,101],[781,89],[800,90]];
+    mountain(c,k.ridge,remote,8,5,2);
+    shape(c,k.ridgeLight,[[290,143],[348,115],[379,120],[351,120],[330,128]]);
+    shape(c,k.ridgeLight,[[412,127],[459,107],[491,94],[530,91],[512,98],[492,100],[477,109],[457,113]]);
+    const valley=[[0,125],[55,124],[143,142],[184,137],[229,152],[272,143],[310,145],[366,134],[407,135],[459,116],[495,118],[533,111],[577,115],[616,102],[644,109],[688,94],[748,108],[800,100]];
+    mountain(c,k.dale,valley,33,7,2.5);
+    // Light cuts between hills describe the old switchback and the terraces.
+    shape(c,k.ridgeLight,[[234,151],[271,144],[311,145],[348,138],[336,143],[316,146],[306,148],[275,147]]);
+    shape(c,k.ridgeLight,[[390,143],[454,122],[472,121],[451,126],[435,129],[430,132]]);
+    shape(c,k.farLight,[[305,153],[373,139],[417,138],[437,133],[432,136],[418,140],[378,141],[354,147]]);
+    // Remnants of mountain pasture walls converge into atmospheric haze.
+    shape(c,k.ridgeLight,[[463,128],[483,122],[504,122],[527,117],[545,118],[559,115],[539,122],[521,121],[507,125],[483,125]]);
+    shape(c,k.ridgeLight,[[513,134],[535,127],[558,125],[581,119],[571,125],[553,127],[547,130]]);
+    shape(c,k.midLight,[[571,131],[601,119],[618,117],[639,112],[658,114],[641,114],[618,121],[604,121],[590,128]]);
+    shape(c,k.ridgeLight,[[262,151],[286,149],[310,150],[330,147],[333,147],[312,152],[288,151],[277,153]]);
+    shape(c,k.farLight,[[335,154],[362,147],[380,147],[391,143],[386,146],[375,149],[362,149],[344,154]]);
+    // Squat copses describe the ground plane at the foot of the massif.
+    const copses=[[349,145,13],[371,141,7],[394,140,15],[422,135,11],[442,131,7],[473,131,21],[502,119,11],[551,120,12],[576,117,10]];
+    for(const [x,y,w] of copses) {
+      rect(c,k.ridgeLight,x,y,w,1); rect(c,k.ridgeLight,x+3,y-1,w*.55,1);
+      rect(c,k.ridgeLight,x+5,y-2,Math.max(1,w*.18));
+    }
+    const leftHill=[[-4,118],[21,116],[41,124],[58,128],[87,125],[111,131],[138,130],[157,138],[180,139],[215,149],[248,150],[278,160],[305,162],[332,172],[369,177],[405,198],[429,207]];
+    const rightHill=[[343,207],[367,193],[398,188],[418,176],[444,176],[460,166],[482,163],[504,153],[527,149],[549,142],[568,144],[598,128],[625,129],[647,118],[673,122],[703,111],[720,114],[750,103],[780,105],[802,97]];
+    mountain(c,k.midLight,leftHill,99,4,2);
+    mountain(c,k.middle,rightHill,30,4,2);
+    let rng=randomStream(821);
+    for (const side of [leftHill,rightHill]) {
+      for(let x=side[0][0]; x < side[side.length-1][0]; x+=2+Math.floor(rng()*3)) {
+        const y=terrainY(side,x)+2, h=3+Math.floor(rng()*7);
+        pines(c,x,y,h,side===leftHill?k.midLight:k.middle,side===leftHill?k.midPine:k.pine,k.fromRight);
+      }
+    }
+    // The village occupies the brighter left shoulder beyond the track.
+    const shelf=[[-2,146],[29,142],[56,146],[74,144],[90,147],[113,145],[141,150],[167,150],[195,155],[213,154],[238,159],[253,158],[279,168],[301,168],[328,179],[355,185],[384,204]];
+    mountain(c,k.meadow,shelf,22,5,2);
+    shape(c,k.meadowHi,[[0,151],[43,145],[65,147],[88,146],[104,147],[84,150],[62,149],[48,151],[29,151],[0,157]]);
+    shape(c,k.meadowHi,[[88,158],[133,152],[171,153],[197,157],[165,155],[142,156],[126,156],[111,160]]);
+    shape(c,k.grassShade,[[136,166],[163,160],[204,159],[216,157],[223,159],[203,161],[165,162]]);
+    // Footpaths pass between small irregular fields on the village bench.
+    const fieldColor=k.field;
+    const pathColor=k.path;
+    shape(c,fieldColor,[[12,158],[42,152],[59,152],[44,159],[22,161]]);
+    shape(c,k.meadowHi,[[58,155],[75,150],[84,151],[71,156]]);
+    shape(c,fieldColor,[[106,157],[123,153],[131,153],[118,158]]);
+    shape(c,fieldColor,[[82,164],[112,159],[124,160],[107,164],[88,167]]);
+    shape(c,k.pineHi,[[16,170],[37,166],[60,165],[45,168],[30,168],[25,170]]);
+    shape(c,fieldColor,[[159,171],[177,166],[198,165],[189,168],[170,171]]);
+    shape(c,pathColor,[[53,161],[70,156],[90,154],[98,151],[103,150],[97,154],[91,155],[71,157],[59,161],[65,162],[85,163],[84,164],[61,163]]);
+    shape(c,fieldColor,[[37,176],[73,169],[88,168],[77,171],[64,171],[52,175]]);
+    for(const [x,y,w] of [[52,152,5],[94,159,6],[44,164,6],[72,173,11],[146,157,6],[153,167,9],[186,168,8],[202,171,7],[40,178,5]])rect(c,k.pineHi,x,y,w);
+    const hillside=[[467,186],[495,165],[519,164],[546,156],[563,153],[596,144],[614,145],[640,136],[664,138],[693,129],[715,131],[735,120],[767,123],[800,117]];
+    mountain(c,k.pine,hillside,17,6,3);
+    rng=randomStream(45);
+    for(let x=476; x<803; x+=3+Math.floor(rng()*4)) {
+      const y=terrainY(hillside,x)+3;
+      pines(c,x,y,5+rng()*10,k.pineHi,k.pine,k.fromRight);
+    }
+    for(let i=0; i<62; i++) {
+      const x=rng()*255, y=terrainY(shelf,x)+5+rng()*15;
+      if (x>68 && x<176) continue;
+      pines(c,x,y,4+rng()*8,k.pineHi,k.pineDeep,k.fromRight);
+    }
+  }
+
+  function cottage(c,k,x,y,n) {
+    const w=n===2?16:10, h=n===2?7:5;
+    rect(c,k.wood,x,y-h,w,h);
+    rect(c,k.wall,x+1,y-h,w-4,h-1);
+    rect(c,k.cragHi,x+w-3,y-h,3,h-1);
+    shape(c,k.roof,[[x-2,y-h],[x+2,y-h-4],[x+w-4,y-h-4],[x+w+1,y-h]]);
+    rect(c,k.wood,x+w-5,y-h-6,2,4);
+    rect(c,k.window,x+2,y-h+2,2,2);
+    rect(c,k.wood,x+w-6,y-3,2,3);
+  }
+
+  function water(c,k) {
+    const ravine=[[283,180],[299,188],[320,188],[336,196],[354,197],[369,201],[398,200],[415,189],[434,190],[450,177],[469,173],[489,173],[506,162]];
+    mountain(c,k.crag,ravine,1,6,2);
+    shape(c,k.cragHi,[[283,181],[323,190],[337,201],[358,204],[367,211],[337,204],[324,198],[315,197]]);
+    shape(c,k.cragShade,[[374,218],[410,197],[426,197],[443,184],[456,182],[473,170],[489,170],[472,180],[462,182],[450,195],[445,211],[415,223]]);
+    // Upstream ribbon turns, runs white over the rock sill and empties into a shaded basin.
+    shape(c,k.waterFar,[[466,173],[477,172],[469,174],[464,175],[469,176],[460,179],[466,180],[460,183],[453,182],[455,180],[450,180],[459,177],[455,176]]);
+    shape(c,k.water,[[453,182],[463,182],[459,191],[458,207],[455,217],[456,222],[445,223],[448,213],[449,201],[451,195]]);
+    shape(c,k.foam,[[454,183],[457,183],[454,194],[452,208],[449,215],[450,201],[451,193]]);
+    shape(c,k.waterFar,[[459,184],[461,183],[457,204],[457,211],[453,217],[455,206]]);
+    shape(c,k.water,[[322,214],[351,210],[375,211],[399,207],[415,211],[433,211],[448,217],[466,217],[492,211],[513,215],[514,254],[287,254]]);
+    shape(c,k.waterShade,[[300,218],[351,214],[374,216],[365,219],[348,219],[336,221],[367,221],[394,224],[367,225],[360,227],[304,232]]);
+    shape(c,k.waterShade,[[438,232],[473,228],[471,224],[489,219],[511,216],[520,254],[430,254],[454,246],[484,243],[461,241],[482,236]]);
+    const stream=[
+      [349,213,22],[378,215,24],[411,215,18],[419,218,11],[439,220,24],[446,222,17],
+      [349,227,34],[373,230,13],[404,226,20],[422,234,28],[397,240,27],[372,246,45],[324,249,19],[409,248,20]
+    ];
+    for(const [x,y,w] of stream) rect(c,k.waterFar,x,y,w);
+  }
+
+  function cliff(c,k,points, seed) {
+    const edge=textureRidge(points,seed,5,2.2);
+    land(c,k.crag,edge);
+    shape(c,k.cragHi,[...edge,...edge.map(([x,y])=>[x,y+4]).reverse()]);
+    shape(c,k.grass,[...edge,...edge.map(([x,y])=>[x,y+2]).reverse()]);
+  }
+
+  function near(c,k) {
+    const y = x=>Rail.trackY(x);
+    const left=[[0,y(0)+2],[75,y(75)+2],[136,y(136)+2],[207,y(207)+2],[250,y(250)+2],[275,y(275)+2],[284,y(284)+2],[290,177],[290,186],[299,191],[295,202],[310,209],[312,218],[327,222],[326,236],[342,243],[342,255]];
+    const right=[[452,255],[460,243],[471,238],[472,225],[479,221],[479,208],[488,203],[486,194],[493,188],[491,178],[497,y(497)+2],[530,y(530)+2],[632,y(632)+2],[724,y(724)+2],[800,y(800)+2]];
+    cliff(c,k,left,21);
+    // The eastern abutment has vertical rock faces below its level track shelf.
+    land(c,k.crag,right);
+    shape(c,k.cragHi,[...right,...right.map(([x,y])=>[x+1,y+5]).reverse()]);
+    shape(c,k.grass,[...right,...right.map(([x,y])=>[x+1,y+2]).reverse()]);
+    const strata = [
+      [k.cragHi,[[0,171],[43,172],[60,171],[42,178],[21,178],[0,183]]],
+      [k.cragShade,[[0,187],[37,182],[72,180],[106,181],[74,186],[50,186],[37,193],[0,200]]],
+      [k.cragShade,[[84,178],[115,175],[138,177],[119,180],[105,180],[102,185],[76,186]]],
+      [k.cragHi,[[137,171],[178,169],[165,174],[158,175],[156,184],[150,183],[148,196],[145,184],[148,178]]],
+      [k.cragShade,[[182,173],[205,170],[207,175],[203,184],[207,190],[201,199],[194,200],[196,187],[190,186],[193,178]]],
+      [k.cragDark,[[239,171],[267,171],[274,171],[261,175],[254,177],[250,192],[242,202],[244,186],[238,183]]],
+      [k.cragHi,[[273,176],[284,175],[288,187],[285,194],[279,199],[284,184],[279,184]]],
+      [k.cragShade,[[261,197],[284,193],[278,201],[271,203],[267,218],[259,225],[260,209],[250,210]]],
+      [k.cragDark,[[291,204],[301,209],[304,217],[298,216],[294,227],[292,235],[286,240],[288,225],[286,224]]],
+      [k.cragHi,[[305,221],[316,222],[325,231],[316,229],[308,238],[308,228]]],
+      [k.cragShade,[[475,239],[490,224],[494,214],[512,206],[539,202],[525,209],[510,213],[503,219],[499,222],[495,232],[490,235],[493,235],[485,244]]],
+      [k.cragDark,[[486,212],[500,198],[512,195],[507,202],[502,204],[501,209],[494,211],[489,217]]],
+      [k.cragHi,[[496,187],[503,176],[519,167],[542,168],[523,173],[517,176],[510,176],[511,179],[506,182],[505,191],[500,196]]],
+      [k.cragShade,[[523,189],[547,175],[560,175],[552,181],[545,181],[542,186],[535,190],[531,197],[521,200]]],
+      [k.cragShade,[[557,190],[590,175],[629,171],[617,175],[601,176],[590,183],[581,185],[579,189]]],
+      [k.cragHi,[[648,174],[672,169],[696,169],[687,173],[674,173],[666,178]]],
+      [k.cragShade,[[679,189],[702,177],[731,172],[759,171],[739,175],[727,175],[721,180],[704,182],[699,186]]]
+    ];
+    for(const [col,pts] of strata)shape(c,col,pts);
+    const leftBank=[[-1,175],[24,173],[41,184],[70,186],[84,192],[107,189],[130,199],[154,197],[174,206],[197,205],[220,211],[252,209],[265,216],[282,218],[296,230],[307,230],[318,243],[330,246],[341,254]];
+    const rightBank=[[465,254],[478,246],[496,245],[513,229],[525,228],[543,215],[561,214],[580,204],[603,204],[624,196],[652,199],[672,193],[696,195],[717,186],[745,191],[767,181],[800,181]];
+    for (const ridge of [leftBank,rightBank]) {
+      land(c,k.pineDeep,textureRidge(ridge,4,4,3));
+      let random=randomStream(ridge===leftBank?905:350);
+      for(let x=ridge[0][0]; x<ridge[ridge.length-1][0]; x+=4+random()*6) {
+        const y=terrainY(ridge,x), allowance=y-Rail.trackY(x)-3;
+        const h=Math.min(allowance,4+random()*10);
+        if(h>2) pines(c,x,y+1,h,k.pine,k.pineDeep,k.fromRight);
+      }
+      for(let i=0; i<30; i++) {
+        const x=ridge[0][0]+random()*(ridge[ridge.length-1][0]-ridge[0][0]), ground=terrainY(ridge,x), y=ground+5+random()*18;
+        rect(c,k.pine,x,y,3+random()*7,1);
+      }
+    }
+  }
+
+  function foreground(c,k) {
+    const left=[[-1,226],[12,227],[16,230],[29,229],[45,231],[62,231],[74,236],[90,234],[116,240],[144,237],[158,242],[182,240],[201,244],[219,243],[241,247],[253,246],[270,251],[291,250],[294,254]];
+    const right=[[511,254],[528,250],[552,249],[573,243],[592,245],[610,238],[631,238],[649,234],[668,235],[692,228],[705,230],[724,222],[745,224],[760,216],[784,219],[800,215]];
+    for(const ridge of [left,right]) {
+      land(c,k.fore,textureRidge(ridge,23,4,3));
+      const random=randomStream(ridge===left?173:571);
+      for(let x=ridge[0][0]; x<ridge[ridge.length-1][0]; x+=8+random()*10) {
+        const y=terrainY(ridge,x);
+        pines(c,x,y+1,5+random()*13,k.foreHi,k.fore,k.fromRight);
+      }
+    }
+    const trees=[[2,253,43],[18,247,31],[35,249,21],[76,252,18],[123,251,13],[621,254,12],[668,252,14],[717,250,20],[752,245,18],[779,242,30],[798,247,42]];
+    for(const [x,y,h] of trees) {
+      pines(c,x,y,h,k.fore,k.fore,k.fromRight);
+      for(let step=.3;step<.87;step+=.17) rect(c,k.foreHi,x+h*(k.fromRight ? .07 : -.17)*step,y-h+h*step,Math.max(1,h*.11*step));
+    }
+    // Warm blades at the near edge break up the dark ink.
+    for(const [x,y] of [[22,250],[47,244],[84,251],[164,250],[227,253],[638,247],[688,244],[740,235],[770,232]]) {
+      rect(c,k.foreWarm,x,y,1,3); rect(c,k.foreWarm,x-2,y+1,2);
+      rect(c,k.needle,x+3,y,2); rect(c,k.needle,x+5,y-1,1);
+    }
+  }
+
+  function makeLayer(palette, fg) {
+    const canvas = document.createElement('canvas');
+    canvas.width=width; canvas.height=height;
+    const c=canvas.getContext('2d');
+    if(fg) {foreground(c,palette);return canvas;}
+    peaks(c,palette);
+    hills(c,palette);
+    if(palette===morning) {
+      // Pale air pools in the hollow at first light; hills in front cut cleanly across it.
+      c.save();c.globalAlpha=.19;
+      shape(c,'#f4dcc4',[[122,146],[171,141],[205,143],[250,138],[283,138],[330,130],[358,128],[324,134],[291,140],[262,141],[216,147],[172,145]]);
+      shape(c,'#ebdace',[[226,155],[263,150],[297,150],[347,142],[387,138],[367,144],[323,150],[286,154],[251,156]]);
+      c.restore();
+    }
+    cottage(c,palette,88,148,1);
+    cottage(c,palette,102,148,2);
+    cottage(c,palette,125,151,1);
+    cottage(c,palette,139,151,1);
+    // A tiny alpine chapel forms an identifiable landmark at the valley village.
+    rect(c,palette.wall,72,139,5,8);
+    rect(c,palette.wood,75,138,2,9);
+    shape(c,palette.roof,[[71,139],[74,130],[78,139]]);
+    rect(c,palette.window,74,140,1,2);
+    const cluster=[[8,151,15],[25,149,13],[46,150,15],[58,150,10],[159,155,10],[177,158,12],[190,159,8],[229,163,12],[244,164,17],[256,169,12],[261,171,9],[576,145,15],[594,146,20],[612,143,14],[645,140,13],[662,138,15]];
+    for(const [x,y,h] of cluster) pines(c,x,y,h,palette.pineHi,palette.pineDeep,palette.fromRight);
+    water(c,palette);
+    near(c,palette);
+    return canvas;
+  }
+
+  function keyIndex(p) {
+    let i=0;
+    while(i<lightKeys.length-2 && p>=lightKeys[i+1].at) i++;
+    return i;
+  }
+  function print(c,layer,i,amount) {
+    const first=lightKeys[i], next=lightKeys[i+1], foregroundOnly=layer==='front';
+    if(amount<1) {
+      first[layer] ||= makeLayer(first.palette,foregroundOnly);
+      c.drawImage(first[layer],0,0);
+    }
+    if(amount>0) {
+      next[layer] ||= makeLayer(next.palette,foregroundOnly);
+      c.save();
+      // The lower layer is fully opaque inside the exact same skyline at every hour.
+      c.globalAlpha=amount;
+      c.drawImage(next[layer],0,0);
+      c.restore();
+    }
+  }
+
+  function mixSwatches(a,b,steps=48) {
+    const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+    const start=rgb(a), finish=rgb(b);
+    return Array.from({length:steps+1},(_,i)=>
+      'rgb('+start.map((v,ch)=>Math.round(v+(finish[ch]-v)*i/steps)).join(',')+')');
+  }
+  const movingColors=lightKeys.slice(0,-1).map(({palette},i)=>{
+    const ramp={};
+    for(const name of ['spray','foam','ripple','smoke','bird']) {
+      ramp[name]=mixSwatches(palette[name],lightKeys[i+1].palette[name]);
+    }
+    return ramp;
+  });
+  function cascade(c,t,colors,level) {
+    for(let i=0; i<8; i++) {
+      const frac=(t*.58+i*.134)%1;
+      const x=453+((i*7)%6)-frac*6;
+      if(frac>.05 && frac<.92)rect(c,i%3?colors.spray[level]:colors.foam[level],x,184+frac*34,1,i%2?3:2);
+    }
+    for(let i=0;i<7;i++){
+      const a=t*1.8+i*1.6, w=Math.round(3+2*Math.sin(a));
+      rect(c,colors.ripple[level],438+(i*13%24)+Math.round(Math.sin(a*.51)*2),219+i%4,w);
+    }
+  }
+
+  const windows=[
+    [141,148,2,2], [127,148,2,2], [104,143,2,2], [90,145,2,2], [74,140,1,3]
+  ];
+  function answerLights(c,end) {
+    for(let i=0;i<windows.length;i++) {
+      const elapsed=end-7.2-i*.58;
+      if(elapsed<0)break;
+      const [x,y,w,h]=windows[i], level=Math.min(1,(elapsed+.03)/.28);
+      const glint=Math.max(0,1-Math.abs(elapsed-.27)/.27);
+      c.save();
+      // Pixel-sized patches on the lintel, sill and doorway suggest lamplight.
+      c.globalAlpha=.62*level;
+      rect(c,'#ba7244',x-2,y-1,w+4,h+2);
+      c.globalAlpha=level;
+      rect(c,'#f0a65d',x-1,y,w+2,h);
+      rect(c,'#ffda86',x,y-1,w,h+1);
+      rect(c,'#fff0bf',x,y,w,1);
+      rect(c,'#e5ac6a',x-1,y+h,w+2,1);
+      if(glint>.1) {
+        c.globalAlpha=glint*.85;
+        rect(c,'#fff1b3',x-3,y,2);
+        rect(c,'#ffdfa0',x+w+1,y,2);
+        rect(c,'#fff1b3',x,y-3,1,2);
+      }
+      c.restore();
+    }
+  }
+
+  function life(c,t,colors,level) {
+    // Smoke curls dissolve inside the frame, in contrast to the sharp distant ridges.
+    for(let i=0;i<4;i++){
+      const a=(t*.18+i*.25)%1;
+      c.save();c.globalAlpha=.46*Math.sin(a*Math.PI);
+      rect(c,colors.smoke[level],112+a*12+Math.sin(a*5)*1.5,135-a*17,2+a*3,2);
+      c.restore();
+    }
+    for(let i=0;i<4;i++){
+      const x=((t*6+305+i*10)%915)-55, y=60+Math.sin(t*.37+i*.55)*2+Math.abs(i-1.5)*3;
+      const wing=Math.sin(t*4.2-i*.75)>.22?-1:0;
+      rect(c,colors.bird[level],x,y,1);rect(c,colors.bird[level],x-2,y+wing,2);rect(c,colors.bird[level],x+1,y+wing,2);
+    }
+  }
+
+  return {
+    draw(ctx,s) {
+      const i=keyIndex(s.p), amount=Rail.smooth(lightKeys[i].at,lightKeys[i+1].at,s.p);
+      RailSky.draw(ctx,s);
+      print(ctx,'terrain',i,amount);
+      const colors=movingColors[i], level=Math.round(amount*48);
+      cascade(ctx,s.t,colors,level);life(ctx,s.t,colors,level);
+      if(s.end>=7.2)answerLights(ctx,s.end);
+    },
+    front(ctx,s) {
+      const i=keyIndex(s.p);
+      print(ctx,'front',i,Rail.smooth(lightKeys[i].at,lightKeys[i+1].at,s.p));
+    }
+  };
+})();
+
+</script>
+<script>
+/* A crawler laying sleepers and a two-tine tamper. Dimensions are in landscape pixels. */
+const RailMachines = (() => {
+  const {trackY, smooth, clamp, pixelLine} = Rail;
+  const color = {
+    ink:'#283e3c', shadow:'#43534c', olive:'#797453', steel:'#91a094', shine:'#d6d6b5',
+    ochre:'#ab732f', yellow:'#e3a949', sun:'#f7cf77', rust:'#995840', red:'#bf5e40',
+    wood:'#8e6448', grain:'#c19869', darkWood:'#66503d', cab:'#416765', glass:'#79a29a'
+  };
+  const lerp=(a,b,u)=>a+(b-a)*u;
+  const rawFront=RailWorks.layingX;
+  const firstFront=rawFront({engineX:Rail.startX,p:0});
+  const plantScale=1.55;
+  const craneX=s=>Math.round(rawFront(s)+42-15*smooth(.77,1,s.p)+2*smooth(.25,2.65,s.end));
+  const tampX=s=>Math.round(rawFront(s)+4);
+  const craneBase=s=>trackY(craneX(s))+3;
+  const rackPoint=s=>({x:craneX(s)+Math.round(12*plantScale),y:craneBase(s)+Math.round(-22*plantScale)});
+  const tamperHandle=s=>({x:tampX(s)+Math.round(-9*plantScale),y:trackY(tampX(s))+Math.round(-9*plantScale)});
+
+  function sprite(width,height) {
+    const c=document.createElement('canvas');c.width=width;c.height=height;
+    return c.getContext('2d');
+  }
+  const craneSprite=sprite(65,61), tamperSprite=sprite(34,34);
+  function stamp(g,art,x,y,originX,originY) {
+    g.save();g.imageSmoothingEnabled=false;
+    g.drawImage(art.canvas,x-Math.round(originX*plantScale),y-Math.round(originY*plantScale),
+      Math.round(art.canvas.width*plantScale),Math.round(art.canvas.height*plantScale));
+    g.restore();
+  }
+
+  function rect(g,x,y,w,h,fill) {
+    g.fillStyle=fill;
+    g.fillRect(Math.round(x),Math.round(y),w,h);
+  }
+  function link(g,x,y,xx,yy,col) {
+    pixelLine(g,x,y,xx,yy,col);
+  }
+  // This counter advances exactly when a finished wooden sleeper replaces the hoisted one.
+  function dropCount(s) {
+    return Math.floor((RailWorks.tiePlacement(s).lastX-2)/9);
+  }
+  const tampPhase=s=>(rawFront(s)-firstFront)/6;
+  const tampBeat=s=>Math.floor(tampPhase(s));
+
+  // Hoist travel uses the same continuous lay distance as the track. At the cycle seam
+  // the empty hook starts at the previous target, exactly where the loaded hook released.
+  function rig(s,cx,by) {
+    const tie=RailWorks.tiePlacement(s);
+    const prev={x:tie.lastX+.5,y:trackY(tie.lastX)-2.5};
+    const next={x:tie.nextX+.5,y:trackY(tie.nextX)-2.5};
+    const rack=rackPoint(s);
+    const u=tie.phase;
+    if(!tie.hasNext) {
+      const release=smooth(0,11,rawFront(s)+9-tie.lastX);
+      return {x:lerp(prev.x,cx-11,release),y:lerp(prev.y,by-38,release),grip:0,
+        loaded:false,turn:0};
+    }
+    // The hook lifts empty, travels over the rack, closes onto a timber, then swings
+    // back and lowers with the sleeper turning into the gauge of the track.
+    const returning=smooth(.085,.325,u);
+    const outward=smooth(.56,.845,u);
+    const x=u<.45?lerp(prev.x,rack.x,returning):lerp(rack.x,next.x,outward);
+    let y;
+    if(u<.33) y=lerp(prev.y,rack.y-13,smooth(0,.19,u));
+    else if(u<.48) y=lerp(rack.y-13,rack.y,smooth(.33,.44,u));
+    else if(u<.64) y=lerp(rack.y,rack.y-10,smooth(.50,.64,u));
+    else if(u<.81) y=lerp(rack.y-10,next.y-27,smooth(.64,.81,u));
+    else y=lerp(next.y-27,next.y,smooth(.81,.988,u));
+    const grip=u<.48?smooth(.415,.465,u):1-smooth(.976,1,u);
+    return {x,y,grip,loaded:u>=.46,turn:smooth(.63,.955,u)};
+  }
+
+  function crawler(g,cx,by,s,tie) {
+    const x=Math.round(cx), y=Math.round(by);
+    const wear='#4e5a50';
+    // Continuous caterpillar track, sprockets and moving tread plates.
+    rect(g,x-17,y-13,34,5,color.ink);rect(g,x-15,y-15,30,9,color.ink);
+    rect(g,x-16,y-13,32,5,color.olive);rect(g,x-14,y-14,28,7,wear);
+    for(let i=-12;i<=12;i+=6){
+      rect(g,x+i-2,y-12,5,4,color.ink);rect(g,x+i-1,y-13,3,5,color.steel);
+      rect(g,x+i,y-11,1,2,color.ochre);
+    }
+    const advance=Math.floor(craneX(s)/plantScale)%5;
+    for(let i=-15+advance;i<14;i+=5) {
+      rect(g,x+i,y-8,3,1,color.steel);rect(g,x+i+1,y-14,2,1,'#aea98c');
+    }
+    // Counterweight, rotating deck, driver's glazing and top-mounted warning beacon.
+    rect(g,x-16,y-18,34,4,color.ink);rect(g,x-15,y-18,31,2,color.ochre);
+    rect(g,x-15,y-21,8,4,color.ink);rect(g,x-14,y-21,6,3,color.red);
+    rect(g,x-13,y-20,4,1,'#eaa66c');
+    rect(g,x-9,y-31,14,14,color.ink);rect(g,x-8,y-30,12,11,color.yellow);
+    rect(g,x-7,y-29,10,7,color.cab);rect(g,x-7,y-29,9,2,color.glass);
+    rect(g,x-5,y-28,1,5,'#a5b7a1');
+    rect(g,x-2,y-27,3,2,'#d3ab78');rect(g,x-2,y-28,4,1,color.shadow);
+    rect(g,x-3,y-25,4,2,color.ochre);
+    rect(g,x+2,y-23,2,1,color.sun);rect(g,x-5,y-21,8,2,color.ochre);
+    for(let i=0;i<3;i++)link(g,x-14+i*3,y-20,x-13+i*3,y-18,color.sun);
+    rect(g,x-9,y-32,15,2,color.sun);rect(g,x-10,y-33,15,1,color.ink);
+    rect(g,x-7,y-21,3,1,color.ink);rect(g,x,y-22,2,4,color.ochre);
+    const age=s.fx.crane;
+    const flash=age<1.2?Math.sin(age*32)>0:s.p<1 && (s.t%2.4)<.23;
+    rect(g,x-7,y-35,3,2,flash?'#ffe692':color.ochre);
+    if(flash && age<1.2) {
+      rect(g,x-10,y-35,2,1,'#fff0ae');rect(g,x-6,y-38,1,2,'#fff0ae');
+      rect(g,x-2,y-36,1,1,'#fff0ae');
+    }
+    // Rear saddle carries real spare timber up above the road surface.
+    rect(g,x+4,y-18,18,2,color.ink);
+    const count=tie.hasNext && tie.phase<.46?3:2;
+    for(let i=0;i<count;i++){
+      rect(g,x+6+i%2,y-19-2*i,13,2,color.darkWood);
+      rect(g,x+6+i%2,y-19-2*i,11,1,i%2?color.grain:'#ad8057');
+    }
+    rect(g,x+5,y-23,1,5,color.steel);rect(g,x+19,y-23,2,5,color.shadow);
+  }
+
+  function jibTip(s,tie) {
+    const fold=smooth(.2,2.5,s.end);
+    const lift=tie.hasNext?Math.sin(Math.PI*tie.phase)**2:0;
+    return {x:-37+fold*21,y:-49-fold*5-lift*2};
+  }
+  function crane(ctx,s) {
+    const worldX=craneX(s),worldY=craneBase(s),target=rig(s,worldX,worldY);
+    const cx=40,by=57,g=craneSprite;
+    g.clearRect(0,0,g.canvas.width,g.canvas.height);
+    // The hook follows the track and the timber rack in world coordinates.
+    const r={x:cx+(target.x-worldX)/plantScale,y:by+(target.y-worldY)/plantScale};
+    const clicked=s.fx.crane;
+    const pivot={x:cx+13,y:by-38};
+    // A trussed, luffing jib reaches over the whole cycle so the pulley can
+    // traverse from stored timber to the work face without moving the cab.
+    const tie=RailWorks.tiePlacement(s),jib=jibTip(s,tie),tip={x:cx+jib.x,y:by+jib.y};
+    const lineY=x=>lerp(pivot.y,tip.y,clamp((pivot.x-x)/(pivot.x-tip.x)));
+    link(g,cx+4,by-18,cx+8,by-45,color.ink);
+    link(g,cx+5,by-18,cx+9,by-45,color.yellow);
+    link(g,cx+7,by-19,pivot.x,pivot.y,color.ink);
+    link(g,cx+8,by-19,pivot.x+1,pivot.y,color.ochre);
+    link(g,cx+9,by-44,pivot.x,pivot.y,color.shadow);
+    link(g,cx+9,by-45,tip.x,tip.y-1,color.steel);
+    link(g,pivot.x,pivot.y-2,tip.x,tip.y-2,color.ink);
+    link(g,pivot.x,pivot.y-1,tip.x,tip.y-1,color.sun);
+    link(g,pivot.x,pivot.y+2,tip.x,tip.y+1,color.ochre);
+    for(let i=0;i<8;i++){
+      const a=lerp(tip.x,pivot.x,i/8),b=lerp(tip.x,pivot.x,(i+1)/8);
+      link(g,a,lineY(a)+1,b,lineY(b)-2,i%2?color.ochre:color.yellow);
+    }
+    rect(g,tip.x-1,tip.y-2,3,4,color.ink);rect(g,tip.x,tip.y-1,1,1,color.shine);
+    crawler(g,cx,by,s,tie);
+    const sheave=lineY(r.x);
+    rect(g,r.x-2,sheave-1,5,3,color.ink);
+    rect(g,r.x-1,sheave,3,1,color.steel);
+    const hy=r.y-6;
+    link(g,r.x,sheave+2,r.x,hy,color.ink);
+    rect(g,r.x-1,hy,3,2,color.yellow);
+    const span=2+2*(1-target.grip);
+    link(g,r.x,hy+1,r.x-span,r.y-1,color.steel);
+    link(g,r.x+1,hy+1,r.x+span,r.y-1,color.shadow);
+    if(clicked<.85) {
+      const a=Math.sin(clicked*Math.PI/.85);
+      const wx=cx-11, wy=by-22;
+      rect(g,wx-2,wy-Math.round(a*2),3,1,color.sun);
+      rect(g,cx+4,by-23,3,2,clicked<.23?'#ffe08a':color.ochre);
+    }
+    stamp(ctx,g,worldX,worldY,cx,by);
+    if(target.loaded) {
+      // Draw at track scale. The beam stays substantial edge-on and fits the track gauge at release.
+      const {x,y,turn}=target,dx=lerp(9,2.5,turn),dy=lerp(0,-8.5,turn);
+      const length=Math.hypot(dx,dy);
+      for(let i=-1;i<=2;i++){
+        const ox=-dy*i/length,oy=dx*i/length;
+        link(ctx,x-dx+ox,y-dy+oy,x+dx+ox,y+dy+oy,
+          [color.grain,'#bc865c',color.wood,color.darkWood][i+1]);
+      }
+    }
+  }
+
+  function tamper(ctx,s) {
+    const g=tamperSprite, x=16,y=22;
+    g.clearRect(0,0,g.canvas.width,g.canvas.height);
+    const age=s.fx.tamper;
+    const working=s.p<1?1-smooth(.977,1,s.p):0;
+    const extra=age<.78 ? Math.sin(Math.PI*age/.78) : 0;
+    const cycle=tampPhase(s);
+    const beat=(.5+.5*Math.cos(cycle*Math.PI*2))*working;
+    const manualStroke=extra>0 ? extra*(.5+.5*Math.cos(age*40)) : 0;
+    const thrust=Math.max(beat,manualStroke);
+    // Twin hydraulic tines close into the ballast underneath the new pair of rails.
+    for(const side of [-1,1]) {
+      const root=x+side*5,foot=x+side*(5-thrust*2),shoe=y+1+5*thrust;
+      link(g,root,y-5,foot,shoe,color.ink);
+      link(g,root+1,y-5,foot+1,shoe,color.shine);
+      rect(g,foot-1,shoe,3,2,color.shadow);
+    }
+    const bob=Math.round(thrust*2);
+    link(g,x-9,y-9,x-6,y-9,color.ink);
+    link(g,x-6,y-9,x-3,y-3,color.steel);
+    link(g,x-7,y-9,x-4,y-3,color.ink);
+    rect(g,x-5,y-5+bob,12,3,color.ink);rect(g,x-5,y-5+bob,12,1,color.shine);
+    rect(g,x-4,y-14+bob,10,9,color.ink);rect(g,x-3,y-13+bob,8,7,color.red);
+    rect(g,x-3,y-13+bob,8,2,'#f2aa6e');rect(g,x-3,y-7+bob,8,1,color.rust);
+    rect(g,x+2,y-16+bob,3,2,color.ink);
+    rect(g,x+1,y-10+bob,3,1,color.ink);rect(g,x+1,y-8+bob,3,1,color.ink);
+    rect(g,x-6,y-3,2,2,color.ochre);rect(g,x+5,y-3,2,2,color.ochre);
+    if(working>.15 || extra>0) {
+      const phase=extra>.05?(age*6)%1:cycle-Math.floor(cycle);
+      const amp=Math.max(working,extra);
+      for(let i=0;i<4;i++){
+        const q=(phase-i*.09)*1.45;
+        if(q<=0||q>=1)continue;
+        const dir=i%2?1:-1;
+        rect(g,x+dir*(4+q*(3+i)),y+4-Math.sin(q*Math.PI)*(2+i)*amp,
+          i===1?2:1,1,i%2?color.grain:color.steel);
+      }
+    }
+    const worldX=tampX(s);
+    stamp(ctx,g,worldX,trackY(worldX),x,y);
+  }
+
+  function draw(ctx,s) {
+    crane(ctx,s);
+    tamper(ctx,s);
+  }
+  function hits(s) {
+    const cx=craneX(s),by=craneBase(s),tx=tampX(s),tip=jibTip(s,RailWorks.tiePlacement(s));
+    const regions=[
+      {id:'crane',x:cx-16,y:by-55,w:25,h:33},
+      {id:'crane',x:cx-25,y:by-27,w:24,h:17},
+      {id:'crane',x:cx-1,y:by-29,w:22,h:19},
+      {id:'tamper',x:tx-7,y:trackY(tx)-24,w:19,h:33},
+    ];
+    // Narrow sections follow the luffing jib and leave the open air underneath interactive.
+    for(let i=0;i<8;i++) {
+      const u=(i+.5)/8;
+      regions.push({id:'crane',x:cx+lerp(tip.x,13,u)*plantScale-6,
+        y:by+lerp(tip.y,-38,u)*plantScale-5,w:12,h:10});
+    }
+    return regions;
+  }
+  return {draw,hits,dropCount,tampBeat,rackPoint,tamperHandle};
+})();
+
+</script>
+<script>
+const RailActors = (() => {
+  const C = {
+    ink:'#243f42', deep:'#193136', shadow:'#395653', slate:'#57716b',
+    teal:'#216260', jade:'#3c8177', mint:'#82a89a', cream:'#f5db9e',
+    ivory:'#fff0c3', gold:'#e8ac4f', brass:'#ba8142', trim:'#985446',
+    red:'#ae4c39', verm:'#d26343', light:'#f28a59', wood:'#81523e',
+    steel:'#949c87', face:'#e8a673', skin:'#ffd39c', boot:'#344441',
+  };
+  const R = Math.round;
+  const TAU = Math.PI * 2;
+  const unit = v => Math.max(0, Math.min(1, v));
+  const ease = v => { const u = unit(v); return u*u*(3-2*u); };
+  const track = x => Rail.trackY(x);
+  const trainScale=1.55, crewScale=1.6;
+  // Grow back from the pilot so the crew can keep working ahead of the locomotive.
+  // The same map seats the wheels on the rail and locates every moving interaction.
+  function trainPoint(s,dx,dy) {
+    return {x:R(s.engineX)+33+R((dx-33)*trainScale),y:track(s.engineX)-1+R(dy*trainScale)};
+  }
+  const takeoffAge=.09, landingAge=.56, hopDuration=.76;
+  const hopHeight={worker:17,aligner:15,ballast:17,sleeper:14,flagger:20,postman:16,child:21,driver:3};
+  function hop(age,height) {
+    if(!(age>=0 && age<hopDuration)) return {lift:0,scale:1};
+    if(age<takeoffAge) return {lift:0,scale:1-.22*Math.sin(Math.PI*age/takeoffAge)};
+    if(age<landingAge) {
+      const u=(age-takeoffAge)/(landingAge-takeoffAge);
+      return {lift:R(4*height*u*(1-u)),scale:1+.08*Math.sin(Math.PI*2*u)};
+    }
+    const u=(age-landingAge)/(hopDuration-landingAge);
+    return {lift:0,scale:1-.24*Math.sin(Math.PI*u)*(1-u)};
+  }
+  function footfall(ctx,s,id,x,y,lift,size=1) {
+    const age=s.fx[id];
+    if(!(age>=0 && age<hopDuration))return;
+    const b=pen(ctx,x,y,1,size);
+    if(lift>1){
+      const half=lift>9?2:3;
+      ctx.save();ctx.globalAlpha=.55;b.r(-half,0,half*2+1,1,C.deep);ctx.restore();
+    }
+    if(age>=landingAge){
+      const u=(age-landingAge)/(hopDuration-landingAge);
+      ctx.save();ctx.globalAlpha=1-u;
+      for(const side of [-1,1]){
+        b.r(side*(3+5*u),-1-3*Math.sin(Math.PI*u),2,1,C.cream);
+        b.r(side*(2+3*u),-1-2*Math.sin(Math.PI*u),1,1,C.brass);
+      }
+      ctx.restore();
+    }
+  }
+
+  // Every outline, diagonal and moving detail stays on the original pixel grid.
+  function pen(ctx, ox=0, oy=0, verticalScale=1, pixelScale=1) {
+    ox=R(ox); oy=R(oy);
+    const dot = (x,y,w,h,c) => {
+      if (w <= 0 || h <= 0) return;
+      ctx.fillStyle=c;
+      if(verticalScale===1 && pixelScale===1)ctx.fillRect(ox+R(x),oy+R(y),w,h);
+      else if(pixelScale!==1) {
+        // Round shared pixel boundaries, not widths, so enlarged diagonals stay joined.
+        const left=R(R(x)*pixelScale), top=R(R(y)*pixelScale*verticalScale);
+        ctx.fillRect(ox+left,oy+top,R((R(x)+w)*pixelScale)-left,Math.max(1,R((R(y)+h)*pixelScale*verticalScale)-top));
+      }
+      else {
+        const top=R(y*verticalScale);
+        ctx.fillRect(ox+R(x),oy+top,w,Math.max(1,R((y+h)*verticalScale)-top));
+      }
+    };
+    function line(x,y,xe,ye,c) {
+      x=R(x); y=R(y); xe=R(xe); ye=R(ye);
+      const dx=Math.abs(xe-x), sx=x<xe?1:-1, dy=-Math.abs(ye-y), sy=y<ye?1:-1;
+      let err=dx+dy;
+      for (;;) {
+        dot(x,y,1,1,c);
+        if(x===xe && y===ye) break;
+        const e=2*err;
+        if(e>=dy){err+=dy;x+=sx;}
+        if(e<=dx){err+=dx;y+=sy;}
+      }
+    }
+    // Scanline polygons have crisp edges even on a Canvas2D backend with antialiasing.
+    function poly(pts,c) {
+      let lo=pts[1],hi=lo;
+      for(let j=1;j<pts.length;j+=2){lo=Math.min(lo,pts[j]);hi=Math.max(hi,pts[j]);}
+      for(let y=Math.ceil(lo);y<hi;y++){
+        const xs=[], scan=y+0.5;
+        for(let i=0,k=pts.length-2;i<pts.length;k=i,i+=2){
+          const x1=pts[k],y1=pts[k+1],x2=pts[i],y2=pts[i+1];
+          if((y1<=scan && scan<y2)||(y2<=scan && scan<y1))xs.push(x1+(scan-y1)*(x2-x1)/(y2-y1));
+        }
+        xs.sort((a,b)=>a-b);
+        for(let j=0;j+1<xs.length;j+=2){
+          const l=Math.ceil(xs[j]-.5),r=Math.ceil(xs[j+1]-.5);
+          dot(l,y,r-l,1,c);
+        }
+      }
+    }
+    return {r:dot,l:line,p:poly};
+  }
+
+  function star(b,x,y,c=C.ivory) {
+    b.r(x,y-3,1,7,c); b.r(x-1,y-1,3,3,c); b.r(x-3,y,7,1,c);
+  }
+  function wheel(b,x,y,r,phase,driving=false) {
+    const trim=driving?C.trim:C.slate, face=driving?C.red:C.shadow;
+    b.r(x-r+2,y-r,r*2-3,r*2+1,C.deep); b.r(x-r,y-r+2,2*r+1,r*2-3,C.deep);
+    b.r(x-r+2,y-r+1,2*r-3,r*2-1,trim); b.r(x-r+1,y-r+2,r*2-1,r*2-3,trim);
+    b.r(x-r+2,y-r+2,2*r-3,r*2-3,face);
+    for(let i=0;i<(driving?4:2);i++) {
+      const a=phase+i*Math.PI/(driving?4:2),dx=R(Math.cos(a)*(r-2)),dy=R(Math.sin(a)*(r-2));
+      b.l(x-dx,y-dy,x+dx,y+dy,driving?C.brass:C.steel);
+    }
+    b.r(x-1,y-1,3,3,C.ink); b.r(x,y,1,1,C.cream);
+  }
+  function smoke(ctx,s) {
+    const extra=unit(1-s.fx.whistle/1.65);
+    const {x,y}=trainPoint(s,16,-33);
+    const cloud=[-5,-2,-3,-2,-3,-4,1,-4,1,-3,4,-3,4,-1,6,-1,6,2,3,2,3,3,-3,3,-3,2,-6,2,-6,0,-5,0];
+    const b=pen(ctx);
+    function puff(u,i,special) {
+      const settling=s.p>=1?ease(s.end/2.4):0;
+      const wind=2+u*(62-27*settling)+(special?13*u:0);
+      const px=x-wind+Math.sin(5*u+i)*2.4*u;
+      const py=y-u*(special?47:39)-Math.sin(7*u+i)*2*u;
+      const size=(special?.76:.57)+u*1.45;
+      const pts=cloud.map((v,n)=>(n%2?py:px)+v*size);
+      ctx.globalAlpha=(1-ease(u))*(special?.95:.81);
+      b.p(pts,u<.25?'#c5b691':'#f5ddad');
+      if(u<.76) {
+        ctx.globalAlpha*=.78;
+        b.r(px-2*size,py-2*size,Math.max(1,R(3*size)),Math.max(1,R(size)),C.ivory);
+      }
+    }
+    for(let i=7;i>=0;i--)puff((s.t*.43+i/8)%1,i,false);
+    if(extra>0)for(let i=0;i<5;i++) {
+      const u=(s.fx.whistle-i*.087)/1.27;
+      if(u>=0 && u<1)puff(u,i,true);
+    }
+    ctx.globalAlpha=1;
+  }
+
+  function engine(ctx,s) {
+    const b=pen(ctx);
+    const ph=(s.engineX-Rail.startX)/(4.5*trainScale);
+    // Chassis, russet wheels, eccentric pins and the outside moving connecting rod.
+    b.r(-32,-7,56,4,C.deep); b.r(-32,-6,6,2,C.steel);
+    const axles=[[-20,-5,5],[-7,-5,5],[6,-6,5]];
+    for(const [x,yy,r] of axles)wheel(b,x,yy,r,ph,true);
+    wheel(b,19,-5,3,ph); wheel(b,26,-5,3,ph);
+    const dx=R(2*Math.cos(ph)),dy=R(2*Math.sin(ph));
+    b.l(-20+dx,-5+dy,6+dx,-6+dy,C.deep);
+    b.l(-20+dx,-6+dy,6+dx,-7+dy,C.cream);
+    for(const [x,yy] of axles)b.r(x+dx,yy+dy-1,1,2,C.steel);
+    b.l(6+dx,-6+dy,16,-9,C.steel);
+    // Red cab with a pale brass sill and its own tiny engineer.
+    b.r(-30,-28,20,19,C.deep); b.r(-29,-26,18,15,C.verm);
+    b.r(-28,-25,6,9,C.brass); b.r(-27,-24,5,7,C.ink);
+    b.r(-20,-25,8,9,C.cream); b.r(-19,-24,6,7,C.shadow);
+    const cabHop=hop(s.fx.driver,hopHeight.driver);
+    const driver=pen(ctx,0,-16-cabHop.lift,cabHop.scale);
+    ctx.save();ctx.beginPath();ctx.rect(-19,-25,7,10);ctx.clip();
+    driver.r(-17,-6,3,4,C.face); driver.r(-18,-6,5,1,C.ink); driver.r(-15,-4,1,1,C.deep);
+    driver.r(-18,-2,5,3,C.jade);
+    if(cabHop.lift>0)driver.r(-14,-5,2,2,C.skin);
+    ctx.restore();b.r(-26,-23,3,1,C.mint);
+    b.r(-30,-15,19,1,C.gold); b.r(-29,-13,17,2,C.red);
+    b.r(-28,-10,5,1,C.brass); b.r(-29,-8,5,1,C.steel);
+    b.r(-32,-30,23,3,C.ink); b.r(-31,-31,20,1,C.shadow); b.r(-31,-28,21,1,C.brass);
+    // Segmented enamel boiler, two polished brass domes, black smokebox and pilot.
+    b.p([-12,-22,-10,-24,15,-24,18,-22,18,-12,14,-10,-13,-10],C.deep);
+    b.r(-11,-22,26,10,C.red); b.r(-9,-23,23,2,C.light);
+    b.r(-10,-21,25,3,C.verm); b.r(-10,-15,26,3,C.trim);
+    for(const x of [-7,2,11]){b.r(x,-23,2,12,C.brass); b.r(x,-22,1,5,C.cream);}
+    b.r(-8,-26,8,3,C.deep); b.r(-7,-28,6,3,C.brass); b.r(-6,-29,4,1,C.gold);
+    b.r(-6,-27,3,3,C.gold); b.r(2,-26,5,3,C.brass); b.r(3,-27,3,1,C.cream);
+    b.r(-11,-17,27,1,C.cream); b.r(-10,-16,25,1,C.brass);
+    b.r(15,-23,8,12,C.ink); b.r(16,-23,2,12,C.slate);
+    b.r(21,-21,4,9,C.deep); b.r(22,-20,2,5,C.shadow);
+    b.p([11,-33,21,-33,20,-30,18,-28,18,-24,14,-24,14,-29,12,-30],C.deep);
+    b.r(11,-33,10,1,C.brass); b.r(14,-31,4,1,C.slate); b.r(15,-29,1,5,C.shadow);
+    b.r(21,-27,6,5,C.deep); b.r(23,-26,4,3,C.gold); b.r(25,-26,2,2,C.ivory);
+    b.r(-31,-11,58,2,C.ink); b.r(-30,-11,55,1,C.brass);
+    b.r(11,-10,10,3,C.shadow); b.r(12,-10,7,1,C.steel);
+    b.p([23,-11,27,-11,33,-3,24,-4],C.deep); b.l(26,-10,31,-4,C.steel);
+    b.l(24,-10,28,-5,C.slate); b.r(29,-4,4,1,C.brass);
+  }
+
+  function headlight(ctx,s) {
+    const light=.92*s.night+.26*unit(1-s.fx.whistle/.9);
+    if(light<.005)return;
+    const {x,y}=trainPoint(s,26,-26),b=pen(ctx,x,y);
+    ctx.save();
+    ctx.globalAlpha=.09*light;b.p([0,0,51,-5,54,14,0,3],'#ffdf98');
+    ctx.globalAlpha=.20*light;b.p([0,0,34,-2,37,8,0,3],C.ivory);
+    ctx.globalAlpha=unit(light);b.r(-3,0,5,3,'#fff4c0');
+    ctx.restore();
+  }
+
+  // The two-pixel lettering stays legible on a narrow screen.
+  const balloonDigits = {
+    '0':['0110','1001','1001','1001','1001','1001','0110'],
+    '1':['0010','0110','1010','0010','0010','0010','0111'],
+    '2':['1110','0001','0001','0110','1000','1000','1111'],
+    '3':['1110','0001','0001','0110','0001','0001','1110'],
+    '4':['1001','1001','1001','1111','0001','0001','0001'],
+    '5':['1111','1000','1000','1110','0001','0001','1110'],
+    '6':['0111','1000','1000','1110','1001','1001','0110'],
+    '7':['1111','0001','0001','0010','0010','0100','0100'],
+    '8':['0110','1001','1001','0110','1001','1001','0110'],
+    '9':['0110','1001','1001','0111','0001','0001','1110'],
+  };
+  function bubbleHit(s) {
+    // Anchor the tail over the chimney as the digit count and phone magnification change.
+    const scale=s.balloonScale || 1, w=R((String(s.percent).length*10+17)*scale), h=R(28*scale);
+    const chimney=trainPoint(s,16,-33);
+    return {x:chimney.x+R(15*scale)-w,y:chimney.y-11-h,w,h};
+  }
+  let balloonSprite, balloonValue;
+  function progressBalloon(ctx,s) {
+    const box=bubbleHit(s), w=String(s.percent).length*10+17;
+    if(balloonValue!==s.percent) {
+      balloonValue=s.percent;
+      if(!balloonSprite) balloonSprite=document.createElement('canvas');
+      balloonSprite.width=w; balloonSprite.height=28;
+      const ink=balloonSprite.getContext('2d'), b=pen(ink);
+      const arrived=s.percent===100;
+      const rim=arrived?'#775537':'#394c43', paper=arrived?'#ffe6aa':'#fff4d8';
+      const shade=arrived?'#ce984e':'#ddc69a', text='#28483f';
+      // One connected stepped outline, including the downturned corner of the tail.
+      b.r(3,0,w-6,22,rim); b.r(1,1,w-2,20,rim); b.r(0,3,w,16,rim);
+      b.p([w-19,20,w-9,20,w-11,23,w-15,27,w-16,27,w-16,23],rim);
+      b.r(3,1,w-6,19,paper); b.r(2,2,w-4,18,paper); b.r(1,3,w-2,16,paper);
+      b.r(3,20,w-6,1,shade);
+      b.p([w-18,19,w-10,19,w-12,22,w-15,25,w-15,22],paper);
+      b.r(4,1,w-8,1,'#fff9e8');
+      let left=5;
+      for(const char of String(s.percent)) {
+        balloonDigits[char].forEach((row,yy)=>{
+          for(let xx=0;xx<row.length;xx++) {
+            if(row[xx]==='1') b.r(left+2*xx,4+2*yy,2,2,text);
+          }
+        });
+        left+=10;
+      }
+      // Small open counters give the percent sign a different silhouette from the digits.
+      b.r(left,6,4,4,text);b.r(left+1,7,2,2,paper);
+      b.l(left+6,6,left,16,text);b.l(left+6,7,left,17,text);
+      b.r(left+3,14,4,4,text);b.r(left+4,15,2,2,paper);
+    }
+    ctx.drawImage(balloonSprite,box.x,box.y,box.w,box.h);
+    if(s.p===1 && !s.reduced && s.end<.85) {
+      const b=pen(ctx,box.x,box.y), at=3+(box.w-7)*ease(s.end/.85);
+      b.r(at-2,0,5,1,C.ivory);
+      const ray=Math.round(2*Math.sin(Math.PI*s.end/.85));
+      if(ray) b.r(at,-ray,1,1+ray*2,C.ivory);
+    }
+  }
+  function wagon(ctx,s) {
+    const b=pen(ctx,-58,0);
+    const phase=(s.engineX-Rail.startX)/(3.8*trainScale);
+    b.r(18,-7,9,2,C.deep); b.r(20,-7,5,1,C.steel);
+    b.r(-24,-9,48,3,C.ink); wheel(b,-15,-4,4,phase); wheel(b,13,-5,4,phase);
+    // Cream window frames, timber panels, and a postal envelope with a red wax seal.
+    b.r(-26,-26,46,19,C.deep); b.r(-25,-25,44,16,C.jade);
+    b.r(-24,-24,42,2,C.cream); b.r(-25,-11,43,2,C.teal);
+    for(const wx of [-22,-13]) {
+      b.r(wx,-22,7,9,C.brass); b.r(wx,-22,7,1,C.cream);
+      b.r(wx+1,-21,5,6,C.ink); b.r(wx+1,-21,4,2,C.mint);
+      b.r(wx+2,-19,1,3,C.jade); b.r(wx,-14,7,1,C.cream);
+    }
+    b.r(-3,-22,15,10,C.teal); b.r(-2,-21,12,8,C.ink);
+    b.r(-1,-20,10,6,C.cream); b.l(-1,-20,4,-16,C.brass); b.l(8,-20,4,-16,C.brass);
+    b.r(3,-17,3,2,C.verm);
+    b.r(13,-23,4,13,C.teal); b.r(14,-22,1,10,C.mint); b.r(16,-17,1,2,C.gold);
+    b.r(-24,-12,36,1,C.gold); b.r(-24,-9,42,1,C.mint);
+    b.r(-27,-28,48,3,C.ink); b.r(-24,-29,42,1,C.slate); b.r(-26,-26,47,1,C.brass);
+    // The courier aims for the little brass receiving hatch in the mail van roof.
+    b.r(2,-30,12,2,C.brass); b.r(3,-30,10,1,C.deep);
+    b.r(18,-24,1,16,C.ink); b.r(23,-17,1,9,C.brass); b.r(18,-12,6,1,C.brass);
+    b.r(18,-8,7,1,C.steel); b.r(20,-6,5,1,C.steel);
+    if(s.fx.mail<1.5){
+      const u=s.fx.mail/1.5;
+      ctx.globalAlpha=1-ease(u);
+      star(b,2+u*5,-23-u*16); star(b,-5-u*4,-24-u*9,C.gold);
+      ctx.globalAlpha=1;
+    }
+  }
+
+  // Rasterize at the sprite's native resolution, then enlarge the whole consist in one pass.
+  // Integer destinations keep the coupler and wheel rims rigid while the train advances.
+  let rollingInk;
+  function train(ctx,s) {
+    const left=-86,top=-46,width=121,height=47;
+    if(!rollingInk) {
+      const tile=document.createElement('canvas');
+      tile.width=width;tile.height=height;rollingInk=tile.getContext('2d');
+      rollingInk.translate(-left,-top);
+    }
+    rollingInk.clearRect(left,top,width,height);
+    wagon(rollingInk,s);engine(rollingInk,s);
+    const from=trainPoint(s,left,top),to=trainPoint(s,left+width,top+height);
+    ctx.save();ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(rollingInk.canvas,from.x,from.y,to.x-from.x,to.y-from.y);ctx.restore();
+  }
+
+  function station(ctx,s) {
+    const x=751, base=track(x)-1, b=pen(ctx,x,base);
+    // Shingled alpine sorting house with a timber gable and an open platform.
+    b.r(21,-46,6,14,C.ink); b.r(22,-45,4,12,C.red);
+    b.r(20,-47,8,2,C.shadow); b.r(22,-41,3,1,C.light);
+    b.r(-12,-29,49,27,C.ink); b.r(-11,-28,46,24,C.cream);
+    for(let yy=-25;yy<-5;yy+=4)b.r(-10,yy,44,1,'#d8af77');
+    b.p([-40,-26,-16,-35,-4,-35,0,-30,-32,-22,-40,-23],C.ink);
+    b.l(-39,-26,-16,-34,C.mint); b.l(-37,-24,-14,-32,C.brass);
+    b.r(-34,-22,2,22,C.ink); b.r(-33,-21,1,20,C.wood);
+    b.l(-33,-15,-26,-23,C.shadow);
+    // Low hipped roof behind the projecting gable.
+    b.p([-18,-30,-7,-41,27,-41,40,-28,40,-26,-18,-26],C.ink);
+    b.p([-14,-30,-5,-39,26,-39,36,-30],C.teal);
+    b.p([14,-39,26,-39,36,-30,22,-30],C.shadow);
+    for(const xx of [-4,5,14,24])b.l(xx,-38,xx+6,-31,C.jade);
+    b.r(-16,-29,53,1,C.brass);
+    b.p([-13,-28,1,-45,16,-28,16,-25,-13,-25],C.deep);
+    b.p([-10,-28,1,-41,12,-28],C.cream);
+    b.l(-11,-29,1,-43,C.mint); b.l(1,-43,14,-29,C.shadow);
+    b.r(-3,-34,8,7,C.ink); b.r(-2,-35,6,9,C.ink);
+    b.r(-2,-33,6,5,C.ivory); b.r(-1,-34,4,7,C.ivory);
+    b.r(0,-33,1,3,C.ink); b.r(0,-31,3,1,C.ink);
+    b.r(-11,-26,2,24,C.wood); b.r(11,-26,2,24,C.wood); b.r(33,-26,2,24,C.wood);
+    b.r(-8,-22,15,20,C.wood); b.r(-7,-21,13,18,C.teal);
+    b.r(-5,-19,9,9,C.ink); b.r(-4,-18,7,7,C.gold); b.r(-1,-18,1,7,C.wood);
+    b.r(-4,-15,7,1,C.wood); b.r(3,-9,1,2,C.gold);
+    b.r(16,-22,13,12,C.ink); b.r(17,-21,11,10,C.verm);
+    b.r(18,-20,9,8,'#a4beb0');
+    b.r(22,-20,1,8,C.wood); b.r(18,-17,9,1,C.wood);
+    b.r(15,-10,15,2,C.wood);
+    // Slatted luggage bench, parcels and cast-iron hanging bell.
+    b.r(17,-7,14,2,C.wood); b.r(17,-5,14,1,C.brass);
+    b.r(18,-4,2,2,C.ink); b.r(28,-4,2,2,C.ink);
+    b.r(-25,-8,8,6,C.wood); b.r(-24,-7,6,4,C.brass); b.r(-22,-8,1,5,C.cream);
+    b.r(-28,-5,6,3,C.trim); b.r(-27,-5,4,1,C.light);
+    b.r(-38,-3,78,3,C.ink); b.r(-38,-3,76,1,C.cream);
+    b.r(-37,0,76,3,C.shadow); b.r(-35,0,3,1,C.steel); b.r(15,0,4,1,C.steel);
+    const ring=s.fx.station, swing=ring<1.65?R(3*Math.sin(ring*24)*Math.exp(-2*ring)):0;
+    b.r(-32,-25,9,1,C.ink); b.l(-25,-25,-25+swing,-21,C.deep);
+    b.r(-27+swing,-21,5,4,C.brass); b.r(-26+swing,-21,2,3,C.gold);
+    b.r(-28+swing,-18,7,1,C.cream); b.r(-25+swing,-17,2,1,C.ink);
+    if(ring<1.2){
+      const u=(ring*2.5)%1;
+      for(const dir of [-1,1])b.l(-25+dir*(5+3*u),-22-u,-25+dir*(6+3*u),-20-u,C.gold);
+    }
+  }
+  function stationLight(ctx,s) {
+    const light=Rail.smooth(.07,.87,s.night);
+    if(!light)return;
+    const b=pen(ctx,751,track(751)-1);
+    ctx.save();
+    ctx.globalAlpha=.18*light;
+    b.p([15,-10,30,-10,35,-4,20,-4],'#ffb867');
+    ctx.globalAlpha=light;
+    b.r(18,-20,4,3,'#ffe7a1');b.r(23,-20,4,3,'#ffd282');
+    b.r(18,-16,4,4,'#ffc56f');b.r(23,-16,4,4,'#ffdb91');
+    b.r(-4,-18,3,3,'#ffdb94');b.r(0,-18,3,3,'#ffe6ad');
+    b.r(-4,-14,3,3,'#ffc178');b.r(0,-14,3,3,'#ffd18a');
+    ctx.restore();
+  }
+  const crew = [
+    {id:'worker', offset:-16, dock:721, row:9, dockRow:17, dir:1, phase:0,
+      coat:'#b74e38', light:'#ef8d54', trousers:'#30635c', hat:'#d7a34e', trim:'#ffe2a1'},
+    {id:'aligner', offset:13, dock:735, row:-9, dockRow:-12, dir:-1, phase:1.2,
+      coat:'#44697b', light:'#72a3a6', trousers:'#314a56', hat:'#d4a464', trim:'#f9d295'},
+    {id:'ballast', offset:36, dock:767, row:11, dockRow:21, dir:-1, phase:2.8,
+      coat:'#a95745', light:'#df8a5e', trousers:'#505c52', hat:'#e6c387', trim:'#fff0c3'},
+    {id:'sleeper', offset:0, dock:777, row:-2, dockRow:-12, dir:-1, phase:4.1,
+      coat:'#526c4c', light:'#a3ac61', trousers:'#424e41', hat:'#b86645', trim:'#ef9b63'},
+    {id:'flagger', offset:142, dock:790, row:5, dockRow:16, dir:-1, phase:5.4,
+      coat:'#d9a24c', light:'#f6d488', trousers:'#38595c', hat:'#286459', trim:'#92baa2'},
+  ];
+  // One supply run refills several crane strokes. Stop on the last complete return trip.
+  const lastSupplyRun=Math.floor((Rail.endX-Rail.startX)/34)*34;
+  function supplyPhase(distance) {return (Math.min(distance,lastSupplyRun)/34)%1;}
+  function toRack(u) {return ease((u-.16)/.34)*(1-ease((u-.62)/.31));}
+  const terminalFront=RailWorks.layingX({engineX:Rail.endX,p:1});
+  function cartPoint(s) {
+    const front=RailWorks.layingX(s), dock=ease((s.p-.62)/.38);
+    const x=front+101+(781-(terminalFront+101))*dock;
+    return {x,y:track(x)+6-13*dock};
+  }
+  function crewPosition(s,m) {
+    const front=RailWorks.layingX(s), dock=ease((s.p-.62)/.38);
+    const y=track(front)+m.row+(m.dockRow-m.row)*dock;
+    const distance=s.engineX-Rail.startX;
+    if(m.id==='sleeper') {
+      const cart=cartPoint(s), rack=RailMachines.rackPoint(s), trip=toRack(supplyPhase(distance));
+      const x=cart.x+8+(rack.x+12-cart.x-8)*trip;
+      const finish=ease((distance-lastSupplyRun)/Math.max(1,Rail.endX-Rail.startX-lastSupplyRun));
+      return {x:x+(m.dock-x)*finish,y};
+    }
+    const stride=m.id==='worker'?0:1.6*(Math.sin(distance*.39+m.phase)-Math.sin(m.phase));
+    return {x:front+m.offset+(m.dock-terminalFront-m.offset)*dock+stride*(1-dock),y};
+  }
+  function spikeDriver(b,s,at,m,pose) {
+    const {x,y}=at, f=s.fx.worker;
+    const walk=s.p<1?Math.sin((s.engineX-Rail.startX)*.49):0;
+    const stroke=(1+Math.sin((s.engineX-Rail.startX)*.31))/2;
+    const working=f>=1.13 && s.p<.995;
+    const shoulder=uniform(b,m,walk,working?stroke*.94:0);
+    if(f<1.13){
+      arm(b,m,shoulder,6,-16+Math.sin(f*18)*2,1);
+      if(f<.46)star(b,5+f*4,-16-f*7,C.cream);
+    }else if(working){
+      // Steady the tamper with the near hand; drive the spike with the other.
+      const grip=RailMachines.tamperHandle(s), spike=RailWorks.layingX(s);
+      const gripX=(grip.x-x)/crewScale,gripY=(grip.y-y)/(crewScale*pose.scale);
+      b.l(shoulder.x-2,shoulder.y,gripX-2,gripY+4,m.coat);
+      b.l(gripX-2,gripY+4,gripX,gripY,C.face); b.r(gripX,gripY,2,1,C.cream);
+      const strikeX=(spike-x)/crewScale, strikeY=(track(spike)-1-y)/crewScale;
+      const hx=-2+(strikeX+2)*stroke+2*Math.sin(stroke*Math.PI),hy=-25+(strikeY+25)*stroke;
+      const wristX=4+3*stroke,wristY=-16+8*stroke;
+      arm(b,m,shoulder,wristX,wristY,stroke*4-2);
+      b.l(wristX-1,wristY+2,hx,hy,C.wood); b.l(wristX,wristY+1,hx,hy-1,C.brass);
+      b.l(hx-2,hy-1,hx+2,hy+1,C.ink); b.l(hx-2,hy-2,hx+2,hy,C.steel);
+      b.r(hx-2,hy-2,2,2,C.cream);
+      if(stroke>.94){b.r(hx+2,hy+1,2,1,C.gold); b.r(hx+4,hy-1,1,1,C.ivory);}
+    }else{
+      b.l(1,-9,4,-9,C.verm); b.l(4,-9,5,-12,C.skin);
+      b.l(4,-3,6,-15,C.wood); b.r(6,-15,6,3,C.verm); b.r(7,-14,4,1,C.gold);
+    }
+  }
+  // World-space feet stay at rail height. Silhouettes vary with the actual load on the tool.
+  function uniform(b,m,gait,bend) {
+    const lean=R(bend*4),down=R(bend*5),hip=-6+R(bend*2), shoulder=-12+down;
+    const step=R(gait*2);
+    b.l(0,hip,-2-step+lean,-4,m.trousers);b.l(-2-step+lean,-4,-3-step,-2,m.trousers);
+    b.l(2,hip,3+step+lean,-4,C.deep);b.l(3+step+lean,-4,3+step,-2,C.deep);
+    b.r(-4-step,-2,4,2,C.boot); b.r(2+step,-2,4,2,C.ink);
+    b.p([-3,hip+1,-2+lean,shoulder,1+lean,shoulder-1,3+lean,shoulder+1,3,hip+1],m.coat);
+    b.r(-1+lean,shoulder,3,2,m.light); b.r(0,hip-2,3,3,m.trousers);
+    b.l(-2+lean,shoulder+1,1,hip-1,m.light); b.r(0,hip-1,2,1,C.brass);
+    b.r(-1+lean,shoulder-5,5,5,C.deep); b.r(lean,shoulder-5,4,4,C.face);
+    b.r(3+lean,shoulder-4,2,2,C.skin); b.r(3+lean,shoulder-4,1,1,C.deep);
+    const brim=shoulder-6;
+    b.r(-3+lean,brim,7,2,m.hat); b.r(-2+lean,brim-2,5,2,m.hat);
+    b.r(-1+lean,brim-2,3,1,m.trim); b.r(-2+lean,brim+1,8,1,C.ink);
+    return {x:lean+1,y:shoulder+1};
+  }
+  function arm(b,m,shoulder,hx,hy,elbow) {
+    const ex=shoulder.x+2,ey=shoulder.y+elbow;
+    b.l(shoulder.x,shoulder.y,ex,ey,m.coat);
+    b.l(shoulder.x,shoulder.y+1,ex,ey+1,m.light);
+    b.l(ex,ey,hx,hy,C.face); b.r(hx,hy,2,2,C.skin);
+  }
+  function pryBar(b,m,w) {
+    // Hold the steel toe against one timber, then lift and step it to the next one.
+    const u=w.ties.phase, reposition=ease((u-.64)/.36);
+    const worldToe=w.ties.lastX+9*reposition;
+    const toeX=(worldToe-w.x)/crewScale*m.dir*w.working+8*(1-w.working);
+    const toeY=((track(worldToe)-6-w.y)/crewScale*w.working-Math.sin(Math.PI*reposition)*3)/w.hop.scale;
+    const push=ease(u/.32)*(1-ease((u-.44)/.29))*w.working;
+    const load=Math.min(1,push+.65*w.reply);
+    const handX=1+5*load, handY=-16+7*load;
+    const shoulder=uniform(b,m,w.gait,load*.85);
+    b.l(handX-2,handY-3,toeX,toeY,C.ink); b.l(handX-1,handY-3,toeX+1,toeY,C.steel);
+    b.r(toeX-2,toeY-1,4,2,C.slate); b.r(toeX-1,toeY-2,3,1,C.cream);
+    arm(b,m,shoulder,handX+2,handY+2,3);
+    b.r(handX-1,handY-2,2,2,C.face);
+  }
+  function flyingGravel(b,age,force) {
+    if(age<0||age>1)return;
+    for(let i=0;i<4;i++){
+      const q=unit((age-i*.045)/.86);
+      if(q<=0||q>=1)continue;
+      const x=11+(7+i*1.6)*q;
+      const y=-11*(1-q)-Math.sin(q*Math.PI)*(4.6+i*1.2)*force;
+      b.r(x,y,i===1?2:1,1,i%2?'#f9d599':'#717866');
+    }
+  }
+  function shovel(b,m,w) {
+    const u=((w.distance/28+.18)%1), angle=u*TAU;
+    const reach=(.5+.5*Math.cos(angle))*w.working;
+    const scoop=(.5-.5*Math.cos(angle))*w.working;
+    const bx=5+w.working*(4+5*Math.sin(angle-.7));
+    const by=-1-12*scoop-5*w.reply;
+    const handleX=bx-10+4*scoop,handleY=by-13+13*scoop;
+    const shoulder=uniform(b,m,w.gait,reach*.95);
+    b.l(handleX,handleY,bx,by,C.wood); b.l(handleX,handleY-1,bx,by-1,C.brass);
+    b.p([bx-2,by-1,bx+1,by-3,bx+5,by-1,bx+3,by+2,bx,by+2],C.ink);
+    b.r(bx,by-1,4,2,C.steel); b.r(bx+1,by+1,2,1,C.cream);
+    arm(b,m,shoulder,(bx+handleX)*.5,(by+handleY)*.5,3);
+    b.r(handleX+1,handleY,2,2,C.skin);
+    if(w.working>.6)flyingGravel(b,(u-.37)/.5,1);
+    flyingGravel(b,(w.age-.12)/.56,1.5);
+  }
+  function beam(b,x,y) {
+    b.r(x-6,y-1,13,3,'#694b37'); b.r(x-6,y-1,12,1,'#e4b783');
+    b.r(x-5,y,7,1,'#b27d4f'); b.r(x+4,y,2,1,'#d19b63');
+  }
+  function supplyCart(ctx,s) {
+    const {x,y}=cartPoint(s), b=pen(ctx,x,y,1,crewScale);
+    b.l(-6,-4,6,-4,C.ink);
+    for(const dx of [-5,5]){
+      b.r(dx-2,-4,5,3,C.ink);b.r(dx-1,-5,3,5,C.ink);b.r(dx,-3,1,1,C.brass);
+    }
+    b.r(-9,-7,18,3,C.teal); b.r(-9,-7,18,1,C.cream);
+    b.l(8,-6,13,-10,C.steel); b.r(11,-11,4,2,C.wood);
+    beam(b,0,-9);beam(b,0,-12);
+    const u=supplyPhase(s.engineX-Rail.startX);
+    // The reserve behind the visible two boards feeds upward while the porter returns.
+    if(u>=.82 || u<=.05)beam(b,0,-12-3*(u<=.05?1:ease((u-.82)/.18)));
+    b.r(-9,-14,2,9,C.ink); b.r(7,-15,2,9,C.ink); b.r(7,-15,1,5,C.brass);
+  }
+  function timber(b,m,w) {
+    // Lift from the wheeled store, walk towards the feed tray, then return empty-handed.
+    const u=supplyPhase(w.distance), trip=toRack(u), handing=ease((u-.47)/.11);
+    const carrying=u>.05 && u<.615;
+    const cart=w.cart, rack=w.rack;
+    const x=(cart.x+(rack.x-cart.x)*trip-w.x)*m.dir/crewScale;
+    const lift=ease((u-.05)/.13)*(1-ease((u-.47)/.14));
+    // At either end the board meets a physical surface. Between them it follows the porter's jump.
+    const handLoad=ease((u-.05)/.1)*(1-ease((u-.47)/.14));
+    const resting=(cart.y-15*crewScale)*(1-trip)+rack.y*trip-w.y;
+    const y=(resting+(1-handLoad)*w.hop.lift)/(crewScale*w.hop.scale)-4*lift;
+    const bend=carrying? .82*(1-lift)*(1-handing):.22;
+    const shoulder=uniform(b,m,w.gait,bend*w.working-.18*w.reply);
+    if(carrying)beam(b,x,y-3*w.reply);
+    const left=carrying?x-2:2+w.reply*3;
+    const top=carrying?y+1-3*w.reply:-8-8*w.reply;
+    arm(b,m,shoulder,left,top,3);
+    b.l(shoulder.x+1,shoulder.y+1,left+4,top+1,m.coat);
+    b.r(left+3,top,2,2,C.face);
+  }
+  function pennant(b,m,w) {
+    // Hold a low signal on the pickup, then sweep the flag upright for the set-down.
+    const lower=ease((w.ties.phase-.10)/.34)*(1-ease((w.ties.phase-.65)/.28));
+    const swing=lower*7*w.working+Math.sin(w.time*11)*4.8*w.reply;
+    const shoulder=uniform(b,m,w.gait,lower*.25*w.working);
+    const tipX=6+swing,tipY=-23+lower*9*w.working+Math.abs(w.reply*swing)*.3;
+    b.l(3,-5,tipX,tipY,C.wood);b.r(tipX,tipY-1,1,2,C.gold);
+    const flap=Math.sin(w.time*6.4)*1.5;
+    b.p([tipX+1,tipY,tipX+5,tipY-1,tipX+9,tipY+flap,tipX+7,tipY+2+flap,tipX+9,tipY+4+flap,tipX+4,tipY+4,tipX+1,tipY+5],'#246952');
+    b.l(tipX+1,tipY,tipX+5,tipY-1,'#b9d27c');
+    b.l(tipX+1,tipY+2,tipX+6,tipY+1,'#e4d38b');
+    arm(b,m,shoulder,4+swing*.39,-12+lower*4,2);
+    const palm=6+5*lower*w.working;
+    b.l(-1,-10,palm-2,-12+lower*3,m.light); b.r(palm-2,-13+lower*3,3,2,C.skin);
+    b.r(-3,-8,2,4,C.verm);
+  }
+  const crewTools={aligner:pryBar,ballast:shovel,sleeper:timber,flagger:pennant};
+  function worker(ctx,s) {
+    supplyCart(ctx,s);
+    const ties=RailWorks.tiePlacement(s), front=RailWorks.layingX(s);
+    const cart=cartPoint(s), rack=RailMachines.rackPoint(s), distance=s.engineX-Rail.startX;
+    const working=1-ease((s.p-.945)/.055);
+    for(const m of crew) {
+      const p=crewPosition(s,m), age=s.fx[m.id]??Infinity;
+      const pose=hop(age,hopHeight[m.id]*crewScale);
+      footfall(ctx,s,m.id,p.x,p.y,pose.lift,crewScale);
+      ctx.save();ctx.translate(R(p.x),R(p.y)-pose.lift);ctx.scale(m.dir,1);
+      const b=pen(ctx,0,0,pose.scale,crewScale);
+      if(m.id==='worker')spikeDriver(b,s,p,m,pose);
+      else {
+        const reply=age<.95?Math.sin(Math.PI*age/.95):0;
+        const gait=Math.sin(distance*.47+m.phase)*working;
+        crewTools[m.id](b,m,{x:p.x,y:p.y,time:s.t,distance,age,working,reply,gait,ties,front,cart,rack,hop:pose});
+      }
+      ctx.restore();
+    }
+  }
+  function crewHits(s) {
+    const w=R(12*crewScale);
+    return crew.map(m=>{
+      const {x,y}=crewPosition(s,m);
+      const pose=hop(s.fx[m.id],hopHeight[m.id]*crewScale), h=R(20*pose.scale*crewScale);
+      return {id:m.id,x:R(x)-Math.floor(w/2),y:R(y)-pose.lift-h,w,h:h+2};
+    });
+  }
+  function postPos(s) {
+    const moving=s.p>=1, e=s.end;
+    const exit=moving?ease((e-.35)/.74):0, travel=moving?ease((e-.68)/4.82):0;
+    const step=trainPoint(s,-36,-7),depart=step.x+4*exit;
+    const x=depart+(747-depart)*travel;
+    const y=step.y+(track(x)+4-step.y)*exit;
+    return {x,y,travel,exit};
+  }
+  function postman(ctx,s) {
+    const {x,y,travel,exit}=postPos(s), f=s.fx.postman??Infinity, pose=hop(f,hopHeight.postman);
+    const walk=exit>0&&travel<1?Math.sin(travel*TAU*9):0;
+    const greet=unit(1-f/.9);
+    footfall(ctx,s,'postman',x,y,pose.lift);
+    const b=pen(ctx,x,y-pose.lift,pose.scale);
+    b.l(-1,-5,-2-2*walk,-1,C.deep); b.l(1,-5,1+2*walk,-1,C.ink);
+    b.r(-3-2*walk,-1,3,1,C.wood); b.r(2*walk,-1,3,1,C.wood);
+    b.r(-2,-9,5,5,C.teal); b.r(-2,-11,5,3,C.jade);
+    b.r(-1,-10,2,1,C.cream); b.r(0,-9,1,2,C.gold);
+    b.l(-2,-9,2,-6,C.brass); b.r(-3,-7,3,3,C.wood); b.r(-3,-7,3,1,C.gold);
+    b.r(-1,-15,4,5,C.wood); b.r(0,-14,3,4,C.skin); b.r(3,-13,1,1,C.face);
+    b.r(2,-14,1,1,C.deep); b.r(-2,-16,5,2,C.teal); b.r(-3,-14,7,1,C.ink);
+    b.r(-2,-15,5,1,C.brass);
+    const handing=s.p>=1?ease((s.end-4.9)/.6):0;
+    const ay=-8-2*greet+handing, ax=3+handing;
+    b.l(1,-10,ax,ay,C.jade); b.r(ax,ay,2,1,C.skin);
+  }
+  function child(ctx,s) {
+    const x=757, y=track(x)+2;
+    const hasMail=s.p>=1 && s.end>=5.5;
+    const wave=(!hasMail && s.p>.47)?(1+Math.sin(s.t*4.8))/2:0;
+    const pose=hop(s.fx.child,hopHeight.child);
+    footfall(ctx,s,'child',x,y,pose.lift);
+    const b=pen(ctx,x,y-pose.lift,pose.scale);
+    b.r(-3,-1,3,1,C.deep); b.r(1,-1,3,1,C.deep);
+    b.r(-2,-4,2,3,C.teal); b.r(1,-4,2,3,C.teal);
+    b.p([-1,-10,2,-10,4,-4,-3,-4],C.red);
+    b.r(-3,-5,6,1,C.verm); b.r(-2,-10,5,2,C.cream); b.r(2,-9,3,2,C.gold);
+    b.r(-3,-14,5,4,C.wood); b.r(-3,-13,4,3,C.skin); b.r(-3,-12,1,1,C.deep);
+    b.r(-3,-15,5,2,C.red); b.r(-4,-14,7,1,C.verm); b.r(0,-16,2,1,C.gold);
+    const ay=hasMail?-9:-8-4*wave;
+    b.l(-2,-9,-4,ay,C.red); b.r(-5,ay-1,2,2,C.skin);
+  }
+  function childHandOffset(age) {
+    const pose=hop(age,hopHeight.child);
+    return -pose.lift-10*(pose.scale-1);
+  }
+  function delivery(ctx,s) {
+    if(s.p<1 || s.end<.35 || s.end>=6.6)return;
+    const post=postPos(s), pose=hop(s.fx.postman,hopHeight.postman);
+    const greet=unit(1-(s.fx.postman??Infinity)/.9), reach=ease((s.end-4.9)/.6);
+    const a={x:post.x+4+reach,y:post.y-pose.lift+(-10-2*greet+reach)*pose.scale};
+    const b={x:752,y:track(757)-9+childHandOffset(s.fx.child)};
+    // The envelope goes from hand to hand even if just one of them is in the air.
+    const u=ease((s.end-5.30)/.30), mail=pen(ctx,a.x+(b.x-a.x)*u,a.y+(b.y-a.y)*u-Math.sin(Math.PI*u)*2);
+    mail.r(0,0,5,3,C.brass);mail.r(0,0,5,2,C.cream);mail.r(2,1,1,1,C.verm);
+  }
+
+  // Both flights join a moving perch. The blend has zero slope at each end,
+  // so the tit already has the van's horizontal speed when its toes touch.
+  function birdPosition(s) {
+    const hatch=trainPoint(s,-50,-30),roofX=hatch.x-10,roofY=hatch.y;
+    if(s.p<.47){
+      const u=unit((s.p-.12)/.35), m=ease(u), arc=Math.sin(Math.PI*u)**2;
+      return {
+        x:75+(roofX-75)*m,
+        y:129+(roofY-129)*m-42*arc+Math.sin(3*Math.PI*u)*3*arc,
+        flying:Math.min(1,arc*7),
+      };
+    }
+    const u=unit((s.p-.57)/.15), m=ease(u), arc=Math.sin(Math.PI*u)**2;
+    return {
+      x:roofX+(594-roofX)*m,
+      y:roofY+(125-roofY)*m-88*arc+Math.sin(3*Math.PI*u)*2*arc,
+      flying:Math.min(1,arc*7),
+    };
+  }
+  function bird(ctx,s) {
+    const at=birdPosition(s), b=pen(ctx,at.x,at.y);
+    const age=s.fx.bird??Infinity;
+    const reply=age<1.2 ? Math.sin(Math.PI*unit(age/1.2))**.65 : 0;
+    const spread=Math.max(at.flying,reply);
+    const wing=Math.sin(s.t*17), lift=spread*(wing*.5+.5);
+    const breeze=Math.sin(s.t*4)*(1-spread)+Math.sin(s.t*9)*spread;
+    // Forked blue-grey tail, black crown, pearl cheek and red wool scarf.
+    b.p([-2,-5,-9,-8,-6,-4,-9,-5,-7,-2,-2,-2],C.ink);
+    b.l(-7,-6,-3,-4,C.mint);
+    if(spread>.1){
+      const tipX=1+spread*7, tipY=-5-spread*(3+6*(1-lift));
+      b.p([0,-4,2,-7,tipX,tipY,tipX-1,tipY+3,3,-3],C.teal);
+      b.l(2,-6,tipX-1,tipY+1,C.mint);
+    }
+    b.p([-5,-6,-2,-8,3,-7,4,-5,3,-2,0,-1,-3,-2,-5,-4],C.deep);
+    b.r(-4,-5,7,2,C.gold); b.r(-3,-3,6,1,C.cream);
+    b.r(-1,-2,3,1,C.ivory);
+    if(at.flying<.9){b.r(-2,-1,1,2,C.wood); b.r(1,-1,1,2,C.wood); b.r(2,0,1,1,C.wood);}
+    b.p([0,-8,1,-10,5,-10,7,-8,7,-5,4,-4,1,-5],C.deep);
+    b.r(2,-9,3,1,C.slate); b.r(3,-7,3,2,C.ivory);
+    b.r(5,-8,1,1,C.ivory); b.r(6,-8,1,1,C.deep);
+    const open=s.p>.49&&s.p<.54 || reply>.82;
+    b.r(7,-7,3,1,C.brass); b.r(7,open?-5:-6,2,1,C.gold);
+    const scarfY=-5+R(breeze*(1+spread));
+    b.l(-1,-6,-4,scarfY,C.red); b.l(-4,scarfY,-7,scarfY-1,C.verm);
+    b.r(1,-6,4,1,C.red); b.r(2,-5,2,1,C.light);
+    // The nearer wing folds to a small striped patch while the feet are planted.
+    const wx=-5-spread*5, wy=-5-lift*10+(spread-lift)*5;
+    b.p([0,-6,-3,-6,wx,wy,wx+1,wy+3,-3,-2,0,-3],C.ink);
+    b.l(-2,-5,wx+1,wy+1,C.jade); b.r(-3,-4,2,1,C.cream);
+    if(age<.65){
+      const q=age/.65;
+      ctx.globalAlpha=1-ease(q);
+      for(let i=0;i<2;i++)b.l(9+q*4+i*3,-10-q*2-i,11+q*4+i*3,-11-q*2-i,C.cream);
+      ctx.globalAlpha=1;
+    }
+    // Use the roof line as a mask: as soon as a letter crosses the slot it is inside.
+    if(s.p>=.545)return;
+    const drop=unit((s.p-.50)/.045);
+    const ex=R(at.x+10), ey=R(at.y-4+10*drop*drop), mail=pen(ctx,ex,ey);
+    ctx.save();
+    if(drop>0){
+      ctx.beginPath(); ctx.rect(ex-8,0,18,trainPoint(s,-50,-30).y); ctx.clip();
+    }
+    mail.r(-4,-2,9,6,C.wood); mail.r(-3,-2,7,5,C.gold);
+    mail.r(-3,-2,7,1,C.ivory);
+    mail.l(-3,-1,0,1,C.brass); mail.l(4,-1,1,1,C.brass);
+    mail.r(0,0,2,2,C.verm);
+    ctx.restore();
+  }
+  function lantern(ctx,s) {
+    if(s.p<1||s.end<6.05)return;
+    const u=Math.max(0,s.end-6.6), fade=ease((s.end-6.05)/.55);
+    const rise=1-Math.exp(-u*.36);
+    const x=753-28*rise+3.0*Math.sin(u*1.03)*rise;
+    const hand=childHandOffset(s.end<6.6?s.fx.child:s.childAgeAtRelease);
+    const y=track(757)-11-77*rise+2.1*Math.sin(u*1.46)*rise+hand*(1-rise);
+    const b=pen(ctx,x,y);
+    ctx.globalAlpha=fade*(.12+.04*Math.sin(s.t*3.6));
+    b.p([-11,-5,-6,-11,6,-11,12,-5,12,5,6,11,-6,11,-11,5],'#ffe290');
+    ctx.globalAlpha=fade;
+    b.p([0,-8,3,-4,7,-3,5,1,5,4,1,5,-2,5,-4,2,-7,-2,-3,-4],C.brass);
+    b.p([0,-7,2,-3,6,-2,3,0,4,3,0,2,-3,4,-3,0,-5,-2,-2,-3],C.gold);
+    star(b,0,-1,C.ivory); b.r(-2,5,5,1,C.wood);
+    b.l(0,6,Math.sin(u*3.1)*2,10,C.verm); b.r(Math.sin(u*3.1)*2,10,2,1,C.gold);
+    if(u>.12){
+      for(let i=0;i<5;i++){
+        const phase=(u*.43+i*.2)%1;
+        const k=4+phase*14, a=i*2.2+phase;
+        ctx.globalAlpha=fade*(1-phase);
+        b.r(Math.cos(a)*k,4+Math.sin(a)*k,1,2,C.ivory);
+      }
+    }
+    ctx.globalAlpha=1;
+  }
+
+  function castShadows(ctx,s) {
+    const tilt=Rail.clamp((.44-s.p)/.4,-1,1);
+    const reach=R(12*tilt);
+    if(s.night>.99)return;
+    ctx.save();ctx.globalAlpha=.24*(1-s.night);
+    const b=pen(ctx);
+    for(const member of crew) {
+      const {x,y}=crewPosition(s,member);
+      b.p([x-3,y,x+4,y-1,x+reach*crewScale+5,y+2,x+reach*crewScale+1,y+4,x+reach*crewScale-3,y+3],'#384248');
+    }
+    for(const dx of [-73,-45,-20,-7,6,19,26]){
+      const {x}=trainPoint(s,dx,0),y=track(x)+1;
+      b.l(x-1,y,x+reach*.7+2,y+2,'#344041');
+    }
+    ctx.restore();
+  }
+  function movingActors(ctx,s) {
+    RailMachines.draw(ctx,s); smoke(ctx,s); train(ctx,s);
+    postman(ctx,s); child(ctx,s); delivery(ctx,s); worker(ctx,s); bird(ctx,s);
+  }
+  function draw(ctx,s) {
+    ctx.save();
+    Rail.inDaylight(ctx,s,station);stationLight(ctx,s);castShadows(ctx,s);
+    Rail.inDaylight(ctx,s,movingActors);headlight(ctx,s);
+    lantern(ctx,s);progressBalloon(ctx,s);
+    ctx.restore();
+  }
+  function hits(s) {
+    const m=postPos(s),bird=birdPosition(s);
+    const pHop=hop(s.fx.postman,hopHeight.postman), cHop=hop(s.fx.child,hopHeight.child);
+    return [
+      ...crewHits(s),
+      {id:'bird',x:bird.x-11,y:bird.y-17,w:25,h:19},
+      {id:'postman',x:m.x-5,y:m.y-pHop.lift-18*pHop.scale,w:11,h:18*pHop.scale+1},
+      {id:'child',x:751,y:track(757)+2-cHop.lift-18*cHop.scale,w:12,h:18*cHop.scale+1},
+      {id:'driver',...trainPoint(s,-21,-27),w:R(11*trainScale),h:R(13*trainScale)},
+      {id:'mail',...trainPoint(s,-85,-31),w:R(48*trainScale),h:R(32*trainScale)},
+      {id:'whistle',...trainPoint(s,-32,-35),w:R(65*trainScale),h:R(36*trainScale)},
+      {id:'station',x:711,y:track(751)-51,w:81,h:56},
+    ];
+  }
+  return {draw,hits,bubbleHit,trainPoint,landingAge,hopDuration};
+})();
+
+</script>
+<script>
+// A short commissioning display for the mountain railway. All times are seconds after arrival.
+const RailCelebration = (() => {
+  const {smooth, clamp, pixelLine: line, trackY} = Rail;
+  const tau=Math.PI*2;
+  const palettes={
+    gold:['#f2a43c','#ffd46a','#fff4b5'],
+    coral:['#eb7186','#ff9f97','#fff0ce'],
+    jade:['#36b6ac','#77f2d5','#e7ffd5'],
+    star:['#dca866','#ffda80','#fff7ca']
+  };
+  // The first three shells recede in time for the hand-off. The child's lantern cues the last one.
+  const display=[
+    {kind:'gold', x:567, y:55, foot:603, lift:.18, bloom:.88, radius:60, life:2.36, count:38, seed:17},
+    {kind:'coral',x:704, y:47, foot:663, lift:1.30,bloom:2.08,radius:52, life:2.15, count:27, seed:53},
+    {kind:'jade', x:482, y:50, foot:525, lift:2.47,bloom:3.30,radius:59, life:1.95, count:27, seed:24},
+    {kind:'star', x:598, y:47, foot:748, lift:6.78,bloom:7.64,radius:47, life:2.28, count:50, seed:78}
+  ];
+  const echoes=[
+    // A delayed second break in the gold shell overlaps the coral crown.
+    {kind:'gold',x:562,y:56,foot:567,lift:1.78,bloom:1.78,radius:32,life:1.52,count:22,seed:35},
+    {kind:'coral', x:190, y:80, foot:161, lift:.47,bloom:1.20,radius:21,life:1.57,count:16,seed:27},
+    {kind:'gold',x:302,y:53,foot:335,lift:1.75,bloom:2.52,radius:28,life:1.61,count:20,seed:69},
+    {kind:'jade',x:162,y:54,foot:140,lift:6.96,bloom:7.90,radius:21,life:1.65,count:17,seed:84},
+    {kind:'gold',x:621,y:76,foot:635,lift:1.61,bloom:2.23,radius:19,life:1.34,count:16,seed:37},
+    {kind:'coral',x:510,y:63,foot:548,lift:7.15,bloom:7.99,radius:26,life:1.64,count:18,seed:92},
+    {kind:'gold',x:686,y:36,foot:664,lift:7.39,bloom:8.18,radius:21,life:1.55,count:17,seed:13}
+  ];
+  const panAt=x=>clamp((x-400)/510,-.75,.75);
+  const cues=[{time:0,id:'salute',pan:panAt(694)}];
+  for(const item of display) {
+    cues.push({time:item.lift,id:'fireworkLift',pan:panAt(item.foot)},
+      {time:item.bloom,id:'fireworkBloom',pan:panAt(item.x)});
+  }
+
+  function rect(g,x,y,w,h,col) {
+    g.fillStyle=col;g.fillRect(Math.round(x),Math.round(y),w,h);
+  }
+  function gleam(g,x,y,r,col) {
+    x=Math.round(x);y=Math.round(y);
+    rect(g,x-r,y,r*2+1,1,col);rect(g,x,y-r,1,r*2+1,col);
+    if(r>3)rect(g,x-1,y-1,3,3,col);
+  }
+  function random(seed) {
+    return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296;};
+  }
+  // Individual embers are fixed at construction; their tails and fall use the same analytic path.
+  function buildShell(def) {
+    const rng=random(def.seed), sparks=[];
+    for(let i=0;i<def.count;i++) {
+      let a=(i+.16*(rng()-.5))*tau/def.count, vx,vy;
+      if(def.kind==='star') {
+        // Sample a five-point outline rather than a round shell recoloured as a star.
+        const edge=Math.floor(i/5),blend=(i%5)/5;
+        const a0=-Math.PI/2+Math.PI*edge/5, a1=a0+Math.PI/5;
+        const r0=edge%2?.47:1,r1=edge%2?1:.47;
+        vx=def.radius*((1-blend)*r0*Math.cos(a0)+blend*r1*Math.cos(a1));
+        vy=def.radius*((1-blend)*r0*Math.sin(a0)+blend*r1*Math.sin(a1));
+      }else{
+        const reach=def.radius*(.81+.21*rng());
+        vx=Math.cos(a)*reach;
+        vy=Math.sin(a)*reach*(def.kind==='jade'?.80:.93);
+      }
+      sparks.push({vx,vy,off:rng(),size:i%4===0?2:1,phase:rng()*tau});
+    }
+    return {...def,sparks};
+  }
+  const shells=[...display,...echoes].map(buildShell);
+  function flight(item,u) {
+    const ease=1-Math.pow(1-u,1.42), startY=trackY(item.foot)-(item.kind==='star'?25:13);
+    return [item.foot+(item.x-item.foot)*ease+Math.sin(Math.PI*u)*(item.foot>item.x?5:-5),
+      startY+(item.y-startY)*ease];
+  }
+  function lift(g,item,t) {
+    const u=clamp((t-item.lift)/(item.bloom-item.lift));
+    const cols=palettes[item.kind];
+    let old=flight(item,u);
+    for(let i=1;i<=6;i++) {
+      const point=flight(item,Math.max(0,u-i*.035));
+      g.globalAlpha=.86*(1-i/8)*smooth(0,.09,u);
+      line(g,...old,...point,cols[i<3?2:0]);
+      if(i%2===0)rect(g,point[0]+1,point[1]+1,1,1,cols[1]);
+      old=point;
+    }
+    g.globalAlpha=1;
+    const head=flight(item,u);
+    gleam(g,...head,2,cols[2]);
+  }
+  function ember(item,p,u) {
+    const r=(1-Math.exp(-4.85*u))/(1-Math.exp(-4.85));
+    const fall=(item.kind==='jade'?33:item.kind==='star'?11:19)*u*u;
+    return [item.x+p.vx*r+(p.off-.42)*4*u*u,
+      item.y+p.vy*r+fall];
+  }
+  const halos=new Map();
+  function bloomLight(g,item,age) {
+    let sprite=halos.get(item.kind);
+    if(!sprite) {
+      sprite=document.createElement('canvas');sprite.width=sprite.height=80;
+      const c=sprite.getContext('2d'),grad=c.createRadialGradient(40,40,1,40,40,40);
+      const rgb={gold:'255,190,99',coral:'255,146,128',jade:'120,224,195',star:'255,211,119'}[item.kind];
+      grad.addColorStop(0,'rgba('+rgb+',.44)');grad.addColorStop(.35,'rgba('+rgb+',.24)');
+      grad.addColorStop(1,'rgba('+rgb+',0)');c.fillStyle=grad;c.fillRect(0,0,80,80);
+      halos.set(item.kind,sprite);
+    }
+    const diameter=Math.round(item.radius*(.48+1.77*smooth(0,.92,age)));
+    g.globalAlpha=1-smooth(.13,1.24,age);
+    g.drawImage(sprite,Math.round(item.x-diameter/2),Math.round(item.y-diameter/2),diameter,diameter);
+  }
+  function innerPetals(g,item,age) {
+    if(item.radius<32||age<.085||age>1.48)return;
+    const u=(age-.085)/1.395, col=palettes[item.kind], n=item.kind==='star'?10:14;
+    const r=item.radius*(.29+.19*u)*(1-Math.pow(1-u,4));
+    const intensity=1-smooth(.55,1,u);
+    for(let j=0;j<n;j++){
+      const spin=.12*Math.sin(j*1.83)+.08*u;
+      const a=j*tau/n+spin-Math.PI/2;
+      const length=r*(j%2?.80:1);
+      const xx=item.x+length*Math.cos(a), yy=item.y+length*Math.sin(a)+6*u*u;
+      const elbowX=item.x+length*.6*Math.cos(a-.12), elbowY=item.y+length*.6*Math.sin(a-.12)+u*u;
+      const tailX=item.x+length*.19*Math.cos(a-.16), tailY=item.y+length*.19*Math.sin(a-.16);
+      g.globalAlpha=.64*intensity;line(g,tailX,tailY,elbowX,elbowY,col[0]);
+      g.globalAlpha=.95*intensity;line(g,elbowX,elbowY,xx,yy,col[1]);
+      if(j%2===0)line(g,elbowX+1,elbowY,xx+1,yy,col[1]);
+      rect(g,xx,yy,2,2,col[2]);
+    }
+    g.globalAlpha=(1-smooth(0,.85,u))*.93;
+    gleam(g,item.x,item.y,4,col[2]);
+  }
+  function fork(g,item,p,age) {
+    const u=(age-.62)/1.12;
+    if(u<0||u>1||item.radius<30)return;
+    const branch=ember(item,p,.32), col=palettes[item.kind];
+    const angle=Math.atan2(p.vy,p.vx),gravity=(item.kind==='jade'?17:9)*u*u;
+    for(const split of [-.48,.38]){
+      const a=angle+split,span=(1-Math.pow(1-u,2.3))*item.radius*.26;
+      const xx=branch[0]+Math.cos(a)*span, yy=branch[1]+Math.sin(a)*span+gravity;
+      g.globalAlpha=(1-smooth(.52,1,u))*.86;
+      line(g,xx-Math.cos(a)*span*.44,yy-Math.sin(a)*span*.44-gravity*.36,xx,yy,col[1]);
+      rect(g,xx,yy,2,1,col[2]);
+    }
+  }
+  function starRain(g,item,age) {
+    const u=(age-.73)/1.37;
+    if(u<0||u>=1)return;
+    const col=palettes.star;
+    for(let i=0;i<24;i++){
+      const a=i*tau/24, rad=item.radius*(i%3===0?.96:.69);
+      const x=item.x+rad*Math.cos(a)*(1+.16*u), y=item.y+rad*.69*Math.sin(a)+24*u*u+(i%3)*u*2;
+      const tail=3+u*(4+i%5),level=smooth(0,.23,u)*(1-smooth(.64,1,u));
+      g.globalAlpha=level*.68;line(g,x-1.5*u,y-tail,x,y,col[0]);
+      g.globalAlpha=level;rect(g,x,y,2,1,col[2]);
+      if(i%6===0 && u>.31&&u<.65)gleam(g,x,y,2,col[2]);
+    }
+  }
+  function burst(g,item,age) {
+    const u=clamp(age/item.life),col=palettes[item.kind], star=item.kind==='star';
+    bloomLight(g,item,age);innerPetals(g,item,age);
+    if(age<.23) {
+      const fade=1-smooth(.035,.23,age);g.globalAlpha=.85*fade;
+      gleam(g,item.x,item.y,1+Math.round(3*fade),col[2]);
+    }
+    item.sparks.forEach((p,i)=>{
+      const t=clamp((u-p.off*.018)/(1-p.off*.018));
+      const fade=1-smooth(.47+p.off*.16,.86+p.off*.14,t);
+      if(fade<=0)return;
+      const head=ember(item,p,t);
+      // A meandering willow has falling tails. A star has tight points with luminous gaps.
+      const tailTime=item.kind==='jade'?.31:star?.10:.235;
+      const a=ember(item,p,Math.max(0,t-tailTime)), b=ember(item,p,Math.max(0,t-tailTime*.40));
+      if(i%3===0&&!star)fork(g,item,p,age);
+      const light=.73+.27*(.5+.5*Math.sin(t*10+p.phase));
+      g.globalAlpha=fade*light*.72;line(g,...a,...b,col[0]);
+      if(i%3===0 && !star)line(g,a[0]+1,a[1],b[0]+1,b[1],col[0]);
+      g.globalAlpha=fade*light*.95;line(g,...b,...head,col[1]);
+      if(i%6===0 && !star && t>.23 && t<.63)gleam(g,...head,2,col[2]);
+      g.globalAlpha=fade;
+      rect(g,head[0],head[1],p.size,1,col[2]);
+      if(star && t>.19 && t<.77 && i%5===0)gleam(g,...head,2,col[2]);
+      if(item.kind==='coral' && i%4===0 && t>.30 && t<.65){
+        // Small brocade breaks open at the tips of the coral peony.
+        const q=(t-.30)/.35,root=ember(item,p,.30);
+        g.globalAlpha=(1-q)*fade;
+        for(let k=0;k<4;k++) {
+          const a=p.phase+k*tau/4;
+          rect(g,root[0]+Math.cos(a)*q*10,root[1]+Math.sin(a)*q*8+5*q*q,2,1,col[2]);
+        }
+      }
+      if(star && i%5===0 && t>.12 && t<.74) {
+        const angle=i*tau/50-Math.PI/2, reach=(1-Math.pow(1-t,2.8))*item.radius*1.32;
+        const ex=item.x+Math.cos(angle)*reach,ey=item.y+Math.sin(angle)*reach*.84+t*t*3;
+        line(g,ex-Math.cos(angle)*4,ey-Math.sin(angle)*4,ex,ey,col[0]);
+        rect(g,ex,ey,2,2,col[2]);
+      }
+      if(!star && i%2===0 && t>.16 && t<.86) {
+        const inner=ember(item,p,t*.7), d=.42+.085*(i%3);
+        const fixedX=item.x+(inner[0]-item.x)*d,fixedY=item.y+(inner[1]-item.y)*d+t*t*4;
+        const dx=(fixedX-item.x)*.17,dy=(fixedY-item.y)*.17;
+        line(g,fixedX-dx,fixedY-dy,fixedX,fixedY,col[1]);rect(g,fixedX,fixedY,2,1,col[2]);
+      }
+    });
+    if(star)starRain(g,item,age);
+    g.globalAlpha=1;
+  }
+  const ripples=[[343,214,8],[382,215,7],[403,217,11],[430,219,8],[449,222,8],[369,226,6],
+    [412,228,13],[389,232,9],[436,235,7],[379,240,13],[405,244,10],[352,249,7]];
+  function reflection(g,t,bridge) {
+    for(const shell of display) {
+      const age=t-shell.bloom;
+      if(age<0||age>1.42)continue;
+      const level=(.82+.18*Math.sin(age*5))*smooth(0,.16,age)*(1-smooth(.26,1.42,age));
+      if(bridge){
+        g.globalAlpha=.57*level;
+        for(let i=0;i<6;i++){
+          const cx=292+i*40,base=trackY(cx);
+          for(let j=0;j<8;j++){
+            const a=(j+2)*Math.PI/12, x=cx+17*Math.cos(a),y=base+44-25*Math.sin(a);
+            rect(g,x,y,2,2,palettes[shell.kind][1]);
+          }
+        }
+      }else{
+        ripples.forEach(([x,y,w],i)=>{
+          const shift=Math.sin(age*3+i)*1.7;
+          g.globalAlpha=(.44+i%3*.08)*level;
+          rect(g,x+shift,y,Math.round(w*(.5+.5*level)),1,palettes[shell.kind][1]);
+          if(i%3===0)rect(g,x+shift+2,y+2,3,1,palettes[shell.kind][2]);
+        });
+      }
+    }
+    g.globalAlpha=1;
+  }
+
+  function sky(g,s) {
+    if(s.p<1 || s.reduced)return;
+    const age=s.end;
+    g.save();
+    reflection(g,age,false);
+    for(const shell of shells) {
+      if(age<shell.lift||age>shell.bloom+shell.life)continue;
+      if(age<shell.bloom) lift(g,shell,age);
+      else burst(g,shell,age-shell.bloom);
+    }
+    g.restore();
+  }
+
+  const confetti=(()=>{
+    const rng=random(312);
+    return Array.from({length:44},(_,i)=>{
+      const left=i%2===0,delay=i<10?-.16+.03*(i%5):rng()*.48;
+      return {x:left?581:789, y:trackY(left?581:789)-4, delay,
+        vx:(left?1:-1)*(7+rng()*31)+(rng()-.5)*14,
+        vy:40+rng()*42, life:1.15+rng()*.8,w:i%5===0?3:2,
+        color:['#ffd37e','#ee9677','#9bd6b6','#fff1cb'][i%4],n:rng()*tau};
+    });
+  })();
+  function streamers(g,t) {
+    for(const body of confetti) {
+      const a=t-body.delay;
+      if(a<0||a>=body.life)continue;
+      const q=a/body.life,x=body.x+body.vx*a+Math.sin(body.n+5*a)*5*q;
+      const y=body.y-body.vy*a+37*a*a;
+      if(y>=body.y)continue;
+      g.globalAlpha=(1-smooth(.66,1,q));
+      const flip=Math.cos(body.n+6*a),w=flip>0?body.w:1;
+      rect(g,x,y,w,flip>.15?1:2,body.color);
+      if(body.w===3)rect(g,x+w-1,y-1,1,1,body.color);
+    }
+    g.globalAlpha=1;
+  }
+  // Small fan fountains on the far side of the track are already open on the arrival frame.
+  const fountains=[{x:304,scale:.7},{x:494,scale:.56},{x:581,scale:1},{x:789,scale:.87}];
+  function fanSalute(g,t) {
+    if(t>1.34)return;
+    for(const fan of fountains) {
+      const y=trackY(fan.x)-4;
+      for(let j=-5;j<=5;j++) {
+        const u=(t+.27+Math.abs(j)*.027)/1.55;
+        const life=1-smooth(.57,1,u);
+        if(life<=0)continue;
+        const dx=j*(5+Math.abs(j)%3)*fan.scale,vy=(85-(j*j)*1.1)*fan.scale;
+        const point=q=>[fan.x+dx*q,y-vy*q+38*q*q];
+        const head=point(u),middle=point(Math.max(0,u-.13)),tail=point(Math.max(0,u-.23));
+        g.globalAlpha=.82*life;line(g,...tail,...middle,'#eaa367');
+        g.globalAlpha=.97*life;line(g,...middle,...head,j%3?'#ffcd7e':'#ffb39b');
+        g.globalAlpha=life;rect(g,head[0],head[1],2,1,'#fff3c3');
+      }
+    }
+    g.globalAlpha=1;
+  }
+  const lamps=[65,110,160,211,259,277,317,357,397,437,477,510,548,587,626,665,704,738];
+  function lampsAlongTheLine(g,t,reduced) {
+    for(const x of lamps) {
+      const bridge=x>=273&&x<513, y=trackY(x)-(bridge?21:15);
+      const gate=(738-x)/390;
+      const level=reduced?smooth(gate,gate+.85,t):clamp((t+.16-gate)*5);
+      if(level<=0)continue;
+      g.globalAlpha=level;
+      rect(g,x-1,y+1,2,bridge?5:7,'#504e46');
+      rect(g,x-2,y-2,5,4,'#655744');rect(g,x-1,y-3,3,1,'#534d42');
+      rect(g,x-1,y-1,3,2,'#efac5a');rect(g,x,y-1,1,2,'#fff3be');
+      if(!reduced && t-gate<.73){
+        g.globalAlpha=level*(1-smooth(.1,.73,t-gate))*.65;
+        gleam(g,x,y-1,3,'#ffdc88');
+      }
+    }
+    g.globalAlpha=1;
+  }
+  function litViaduct(g,t,reduced) {
+    // Festoon bulbs under the masonry cornice follow the arches rather than the track line.
+    for(let arch=0;arch<6;arch++) {
+      const x0=273+arch*40;
+      for(let j=0;j<9;j++) {
+        const x=x0+3+j*4,q=j/8,y=trackY(x)+13+Math.round(4*Math.sin(q*Math.PI));
+        const level=smooth((738-x)/390,(738-x)/390+(reduced?.8:.23),t);
+        if(level<=0)continue;
+        g.globalAlpha=.74*level;rect(g,x,y,2,1,j%2?'#eebc72':'#fff0ad');
+      }
+    }
+    g.globalAlpha=1;
+  }
+  function wave(g,t) {
+    if(t>2.15)return;
+    const x=744-t*390;
+    for(let dx=0;dx<34;dx+=2) {
+      const at=Math.round(x+dx);if(at<0||at>737)continue;
+      const y=trackY(at),shine=1-dx/34;
+      g.globalAlpha=shine*.7;
+      rect(g,at,y-1,2,1,'#ffdf8c');
+      if(dx<14)rect(g,at,y-10,2,1,'#f8e6b3');
+    }
+    g.globalAlpha=1;
+  }
+  function ground(g,s) {
+    if(s.p<1)return;
+    g.save();
+    litViaduct(g,s.end,s.reduced);lampsAlongTheLine(g,s.end,s.reduced);
+    if(!s.reduced){reflection(g,s.end,true);wave(g,s.end);fanSalute(g,s.end);streamers(g,s.end);}
+    g.restore();
+  }
+  return {sky,ground,cues};
+})();
+
+</script>
+<script>
+/* Local Web Audio score for the mountain mail train. All sounds are synthesized. */
+const RailAudio = (() => {
+  'use strict';
+
+  let context;
+  let master;
+  let noiseBuffer;
+  let pendingResume;
+  let muted = false;
+  let lastAxle;
+  let lastPiston;
+  let enginePan = -0.6;
+  const cooldown = new Map();
+  const voices = new Set();
+  const floor = 0.0001;
+
+  function silence() {
+    if (!context || !master) return;
+    const now = context.currentTime;
+    master.gain.cancelScheduledValues(now);
+    master.gain.setTargetAtTime(0, now, 0.008);
+    for (const source of voices) {
+      try { source.stop(now + 0.04); } catch (_) { /* Already released. */ }
+    }
+    lastAxle = undefined;
+    lastPiston = undefined;
+  }
+
+  function restoreGain() {
+    if (!context || !master || muted || document.hidden) return;
+    const now = context.currentTime;
+    master.gain.cancelScheduledValues(now);
+    master.gain.setTargetAtTime(0.68, now, 0.012);
+  }
+
+  function unlock() {
+    const Constructor = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Constructor) return Promise.resolve(false);
+    try {
+      if (!context || context.state === 'closed') {
+        context = new Constructor();
+        master = context.createGain();
+        master.gain.value = muted || document.hidden ? 0 : 0.68;
+        master.connect(context.destination);
+        const samples = Math.ceil(context.sampleRate * 1.25);
+        noiseBuffer = context.createBuffer(1, samples, context.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < samples; i++) data[i] = Math.random() * 2 - 1;
+      }
+      if (context.state === 'running') return Promise.resolve(true);
+      if (!pendingResume) {
+        // Call resume inside the pointer/key event, before crossing a Promise boundary.
+        pendingResume = context.resume().then(() => context.state === 'running', () => false)
+          .finally(() => { pendingResume = undefined; });
+      }
+      return pendingResume;
+    } catch (_) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function toggle() {
+    muted = !muted;
+    if (muted) silence();
+    else {
+      unlock();
+      restoreGain();
+    }
+    return muted;
+  }
+
+  function connectVoice(source, filter, start, duration, gain, attack, hold, pan) {
+    const envelope = context.createGain();
+    const volume = envelope.gain;
+    const peakTime = start + attack;
+    volume.setValueAtTime(floor, start);
+    volume.exponentialRampToValueAtTime(gain, peakTime);
+    if (hold) volume.exponentialRampToValueAtTime(gain * 0.91, peakTime + hold);
+    volume.exponentialRampToValueAtTime(floor, start + duration);
+    const tail = filter ? source.connect(filter) : source;
+    tail.connect(envelope);
+    const panner = context.createStereoPanner ? context.createStereoPanner() : null;
+    if (panner) {
+      panner.pan.value = Math.max(-1, Math.min(1, pan));
+      envelope.connect(panner);
+      panner.connect(master);
+    } else envelope.connect(master);
+    voices.add(source);
+    source.onended = () => {
+      voices.delete(source);
+      source.disconnect();
+      if (filter) filter.disconnect();
+      envelope.disconnect();
+      if (panner) panner.disconnect();
+    };
+    source.stop(start + duration + 0.012);
+  }
+
+  function tone(hz, duration, gain, delay, pan, options = {}) {
+    const start = context.currentTime + delay;
+    const source = context.createOscillator();
+    source.type = options.wave || 'sine';
+    source.frequency.setValueAtTime(hz * (options.entry || 1), start);
+    source.frequency.exponentialRampToValueAtTime(hz, start + duration * 0.25);
+    if (options.tail) {
+      source.frequency.setValueAtTime(hz, start + duration * 0.62);
+      source.frequency.exponentialRampToValueAtTime(hz * options.tail, start + duration);
+    }
+    source.start(start);
+    connectVoice(source, null, start, duration, gain, options.attack || 0.004, options.hold || 0, pan);
+  }
+
+  function breath(hz, duration, gain, delay, pan, q = 0.75) {
+    const start = context.currentTime + delay;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(hz, start);
+    filter.frequency.exponentialRampToValueAtTime(hz * 0.67, start + duration);
+    const source = context.createBufferSource();
+    source.buffer = noiseBuffer;
+    source.start(start, Math.random() * 0.4);
+    connectVoice(source, filter, start, duration, gain, Math.min(0.018, duration * 0.15), 0, pan);
+  }
+
+  function steamWhistle(delay, level, pan, duration) {
+    // Three pipes speak at slightly different pressures. A softer answer comes off the opposite ridge.
+    for (const [frequency, offset, volume] of [[403, 0, 0.132], [506, 0.022, 0.086], [605, 0.037, 0.052]]) {
+      tone(frequency, duration, volume * level, delay + offset, pan, {
+        entry: 0.925, tail: 0.94, wave: 'triangle', attack: 0.075, hold: duration * 0.43
+      });
+    }
+    breath(1730, duration * 0.78, 0.095 * level, delay, pan);
+  }
+
+  function bronzeBell(hz, level, delay, pan) {
+    for (const [ratio, duration, volume] of [[1, 0.91, 0.11], [2.41, 0.42, 0.039], [3.82, 0.15, 0.018]]) {
+      tone(hz * ratio, duration, level * volume, delay, pan);
+    }
+  }
+
+  function hammer(delay, level, pan) {
+    tone(1072, 0.19, 0.085 * level, delay, pan);
+    tone(1770, 0.078, 0.042 * level, delay, pan);
+    breath(2450, 0.046, 0.139 * level, delay, pan);
+  }
+
+  function axle(delay, level, pan) {
+    breath(1390, 0.042, 0.082 * level, delay, pan);
+    tone(173, 0.067, 0.072 * level, delay, pan, { tail: 0.61, wave: 'triangle' });
+  }
+  function tamp(delay, level) {
+    const pan=enginePan+0.09;
+    tone(104,0.065,0.077*level,delay,pan,{entry:1.35,tail:0.68,wave:'triangle'});
+    breath(1170,0.058,0.062*level,delay,pan,0.52);
+  }
+
+  function event(id, pan=enginePan) {
+    if (id === 'restart') {
+      lastAxle = lastPiston = undefined;
+      cooldown.clear();
+      silence();
+      if (context && !muted && !document.hidden) {
+        // Let the previous run's envelope release before restoring the bus.
+        master.gain.setTargetAtTime(0.68, context.currentTime + 0.045, 0.012);
+      }
+      return;
+    }
+    if (!context || muted || document.hidden || (context.state !== 'running' && !pendingResume)) return;
+    const now = context.currentTime;
+    const limits = { whistle: 0.45, worker: 0.2, aligner: 0.26, ballast: 0.36, sleeper: 0.28, flagger: 0.25, crane: 0.35, tamper: 0.32, tieDown: 0.13, tampStroke: 0.10, signal: 0.13, station: 0.3, mail: 0.15, bird: 0.29, track: 0.12, arrive: 1.5, star: 1,
+      hop: 0.035, footfall: 0.035, salute: 0.55, fireworkLift: 0.25, fireworkBloom: 0.35 };
+    if (!(id in limits) || now - (cooldown.get(id) ?? -Infinity) < limits[id]) return;
+    cooldown.set(id, now);
+    switch (id) {
+      case 'hop':
+        // Rustling clothes in the crouch, then a light rising note on take-off.
+        breath(1190, 0.055, 0.073, 0, pan);
+        tone(464, 0.147, 0.066, 0.074, pan, {entry:0.56,tail:1.18,wave:'triangle',attack:0.009});
+        break;
+      case 'footfall':
+        tone(150, 0.064, 0.085, 0, pan, {entry:1.17,tail:.67,wave:'triangle'});
+        breath(1260, 0.072, 0.088, 0.012, pan, 0.62);
+        break;
+      case 'salute':
+        for(const delay of [0,0.16]) {
+          breath(960,0.18,0.155,delay,pan,0.54);
+          tone(172,0.14,0.061,delay,pan,{tail:0.57,wave:'triangle'});
+        }
+        break;
+      case 'fireworkLift':
+        breath(2090,0.4,0.115,0,pan,0.75);
+        tone(1110,0.42,0.038,0,pan,{entry:0.44,tail:1.27,attack:0.084,hold:.09});
+        break;
+      case 'fireworkBloom':
+        // A soft, wide report; the short delayed answer comes from the other side of the valley.
+        breath(675,0.40,0.21,0,pan,0.50);
+        tone(109,0.31,0.105,0,pan,{entry:1.4,tail:0.6});
+        breath(520,0.28,0.074,.23,-pan*.65,.54);
+        for(const [i,delay] of [.075,.13,.22,.32,.46].entries()) {
+          breath(2570+i*160,.052,.097-i*.009,delay,pan+(i%2?.13:-.13),1.18);
+        }
+        break;
+      case 'whistle':
+        steamWhistle(0, 1, enginePan, 0.72);
+        steamWhistle(0.42, 0.19, -enginePan * 0.7, 0.73);
+        break;
+      case 'worker':
+        hammer(0, 1, enginePan + 0.06);
+        hammer(0.18, 0.65, enginePan + 0.06);
+        break;
+      case 'aligner':
+        // Iron lever sliding against a rail, then the short ring of the joint seating.
+        breath(1250, 0.14, 0.11, 0, enginePan + 0.1, 1.2);
+        tone(612, 0.1, 0.044, 0.11, enginePan + 0.1, { tail: 0.91, wave: 'triangle' });
+        break;
+      case 'ballast':
+        for (const [i,hz] of [740,1820,1130,2460].entries()) {
+          breath(hz, 0.08-i*0.013, 0.092-i*0.014, 0.035+i*0.045, enginePan + 0.13);
+        }
+        break;
+      case 'sleeper':
+        tone(167, 0.106, 0.11, 0, enginePan + 0.15, { entry: 1.45, tail: 0.71, wave: 'triangle' });
+        breath(840, 0.06, 0.1, 0, enginePan + 0.15);
+        break;
+      case 'flagger':
+        breath(1850, 0.125, 0.088, 0, enginePan + 0.19);
+        breath(2440, 0.09, 0.055, 0.16, enginePan + 0.19);
+        break;
+      case 'crane':
+        // A brief winch whirr and the little chain running over the pulley.
+        tone(238, 0.24, 0.064, 0, enginePan + 0.15, {entry:0.66,tail:0.86,wave:'triangle',attack:0.03});
+        for (const delay of [0.04,0.105,0.17]) breath(2210, 0.027, 0.073, delay, enginePan + 0.15, 1.4);
+        break;
+      case 'tamper':
+        for (const delay of [0,0.078,0.156]) tamp(delay,0.9);
+        break;
+      case 'tieDown':
+        tone(182, 0.083, 0.064, 0, enginePan + 0.12, {entry:1.26,tail:0.7,wave:'triangle'});
+        breath(655, 0.054, 0.052, 0, enginePan + 0.12);
+        break;
+      case 'tampStroke':
+        tamp(0,0.42);
+        break;
+      case 'signal':
+        breath(730, 0.115, 0.21, 0, -0.12);
+        tone(285, 0.116, 0.12, 0.071, -0.12, { tail: 0.58, wave: 'triangle' });
+        tone(936, 0.104, 0.053, 0.086, -0.12);
+        break;
+      case 'station':
+        bronzeBell(665, 1, 0, 0.62);
+        bronzeBell(665, 0.77, 0.27, 0.62);
+        break;
+      case 'bird': {
+        const pan = (enginePan + 0.62) * 0.5;
+        tone(2460, 0.087, 0.083, 0, pan, { entry: 0.76, tail: 0.96, attack: 0.012, hold: 0.019 });
+        tone(2820, 0.137, 0.073, 0.135, pan, { entry: 0.84, tail: 0.65, attack: 0.01, hold: 0.042 });
+        break;
+      }
+      case 'mail':
+        breath(3300, 0.097, 0.18, 0, enginePan - 0.08, 0.64);
+        breath(2250, 0.16, 0.132, 0.083, enginePan - 0.08, 1.15);
+        tone(554, 0.105, 0.035, 0.19, enginePan - 0.08, { wave: 'triangle' });
+        break;
+      case 'track':
+        axle(0, 1.75, enginePan);
+        breath(720, 0.18, 0.12, 0.03, enginePan);
+        axle(0.14, 0.67, -enginePan * 0.45);
+        break;
+      case 'arrive':
+        [392, 493.88, 587.33].forEach((hz, index) => bronzeBell(hz, 0.74, 0.17 * index, 0.58));
+        breath(1050, 0.72, 0.16, 0, enginePan);
+        break;
+      case 'star':
+        [783.99, 987.77, 1318.51, 1567.98].forEach((hz, index) => {
+          tone(hz, 0.73, 0.066 - index * 0.007, index * 0.14, 0.52 - index * 0.15);
+          tone(hz * 2.03, 0.23, 0.017, index * 0.14, 0.52 - index * 0.15);
+        });
+        break;
+    }
+  }
+
+  function step(s) {
+    enginePan = Math.max(-0.7, Math.min(0.7, (s.engineX - 400) / 510));
+    const joint = Math.floor(s.engineX / 18);
+    const stroke = Math.floor(s.engineX / 6);
+    if (context && context.state === 'running' && !document.hidden && !muted && s.speed > 0.3) {
+      // Count crossings in world space; a dropped frame or a background tab never builds up queued clicks.
+      if (lastAxle !== undefined && joint > lastAxle && joint - lastAxle < 3) {
+        axle(0, 0.88, enginePan);
+        axle(Math.min(0.127, 1.75 / s.speed), 0.48, enginePan - 0.07);
+      }
+      if (lastPiston !== undefined && stroke > lastPiston && stroke - lastPiston < 4) {
+        const accent = stroke % 4 === 0;
+        const duration = Math.max(0.07, Math.min(0.17, 2.4 / s.speed));
+        breath(accent ? 780 : 590, duration, accent ? 0.098 : 0.061, 0, enginePan);
+      }
+    }
+    lastAxle = joint;
+    lastPiston = stroke;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) silence();
+    else restoreGain();
+  });
+  return { unlock, toggle, event, step, get muted() { return muted; }, get unlocked() { return context?.state === 'running'; } };
+})();
+
+</script>
+<script>
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const scene=$('.scene'), world=$('.world'), canvas=$('#painting'), g=canvas.getContext('2d',{alpha:false});
+  const shell=$('.capsule'), west=$('.west').getContext('2d'), east=$('.east').getContext('2d');
+  const vergeWidth=west.canvas.width, visibleHeight=222;
+  const percent=$('#percent'), buttons=[...document.querySelectorAll('[data-hit]')], status=$('#arrival');
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const crew=['worker','aligner','ballast','sleeper','flagger'];
+  const people=[...crew,'postman','child','driver'];
+  const machines=['crane','tamper'];
+  const ids=['whistle','mail',...people,...machines,'signal','station','track','bird'];
+  const workTargets=new Set([...people,...machines]);
+  const length=36, {startX,endX}=Rail;
+  let s, elapsed, lastTime, paused, press, point, planes, startled, nextCelebrationCue;
+  const pendingHops=new Set();
+  let worldWidth=800, sceneWidth=800, focused=null, lastPercent=-1;
+  let hits=[], hitButtons=new Map();
+
+  function reset() {
+    s={t:0,p:0,percent:0,end:0,night:0,engineX:startX,speed:0,pace:1,reduced,manualSignal:null,fx:Object.fromEntries(ids.map(id=>[id,Infinity]))};
+    pendingHops.clear();nextCelebrationCue=0;
+    elapsed=0; paused=false; press=null; point=null; planes=[]; startled=[]; focused=null;
+    lastTime=null; lastPercent=-1; status.textContent='';
+  }
+  // The integrated speed ramps keep the locomotive's start and braking continuous.
+  function distance(u) {
+    const a=.085,b=.15,normal=1-(a+b)/2;
+    if(u<a)return u*u/(2*a*normal);
+    if(u>1-b)return 1-(1-u)*(1-u)/(2*b*normal);
+    return (u-a/2)/normal;
+  }
+  function personPan(id) {
+    const b=hitButtons.get(id);
+    return b?Rail.clamp((b.x+b.w/2-400)/510,-.75,.75):0;
+  }
+  function startHop(id,age=0) {
+    s.fx[id]=age;
+    RailAudio.event('hop',personPan(id));
+    if(crew.includes(id)) RailAudio.event(id);
+  }
+  function advanceReactions(dt) {
+    for(const id of ids) {
+      const before=s.fx[id], age=before+dt;
+      s.fx[id]=age;
+      if(!people.includes(id)) continue;
+      if(before<RailActors.landingAge && age>=RailActors.landingAge) RailAudio.event('footfall',personPan(id));
+      // One buffered jump lets quick taps chain without moving airborne feet back to the ground.
+      if(age>=RailActors.hopDuration && pendingHops.delete(id)) startHop(id,age-RailActors.hopDuration);
+    }
+  }
+  function step(dt) {
+    const oldX=s.engineX, oldP=s.p, oldEnd=s.end, wasClear=RailWorks.isClear(s);
+    const previousTies=RailMachines.dropCount(s), previousStroke=RailMachines.tampBeat(s);
+    s.t+=dt;
+    advanceReactions(dt);
+    const boost=press && performance.now()-press.start>420 ? 2.9 : 1;
+    const responding=s.fx.signal<2.5 && RailWorks.beforeSignal(s);
+    const clearance=responding?(s.manualSignal?1.22:.28):1;
+    s.pace+=(boost*clearance-s.pace)*(1-Math.exp(-dt*4.5));
+    elapsed+=dt*s.pace;
+    s.p=elapsed>=length ? 1 : Math.max(0,distance(elapsed/length));
+    s.percent=s.p===1 ? 100 : Math.floor(s.p*100);
+    s.engineX=startX+(endX-startX)*s.p;
+    s.speed=dt ? (s.engineX-oldX)/dt : 0;
+    s.end=s.p===1?(oldP===1?oldEnd+dt:0):0;
+    s.night=RailSky.nightAt(s.p);
+    const hammerIndex=x=>Math.floor(((x-startX)*.31 - Math.PI/2)/(2*Math.PI));
+    if (s.p<.995 && s.fx.worker>=1.13 && hammerIndex(s.engineX)>hammerIndex(oldX)) RailAudio.event('worker');
+    // The shovel throws ballast at phase .37 of its 28-pixel stride (starting at .18).
+    const shovelThrow=x=>Math.floor((x-startX)/28+.18-.37);
+    if (s.p<.945 && s.fx.ballast>=.95 && shovelThrow(s.engineX)>shovelThrow(oldX)) RailAudio.event('ballast');
+    if (RailMachines.dropCount(s)>previousTies) RailAudio.event('tieDown');
+    if (RailMachines.tampBeat(s)>previousStroke) RailAudio.event('tampStroke');
+    if (RailWorks.isClear(s)!==wasClear) RailAudio.event('signal');
+    if (oldP<.12 && s.p>=.12) RailAudio.event('bird');
+    if (oldP<.545 && s.p>=.545) RailAudio.event('mail');
+    if (oldP<1 && s.p===1) {
+      RailAudio.event('arrive'); s.fx.station=0;
+      status.textContent='列车抵达云顶邮局。';
+    }
+    if (oldEnd<5.5 && s.end>=5.5) RailAudio.event('mail');
+    if (oldEnd<6.6 && s.end>=6.6) {
+      s.childAgeAtRelease=s.fx.child-(s.end-6.6);
+      RailAudio.event('star'); status.textContent='小邮差把信交给孩子，星灯升上了夜空。';
+    }
+    while(s.p===1 && nextCelebrationCue<RailCelebration.cues.length && RailCelebration.cues[nextCelebrationCue].time<=s.end) {
+      const cue=RailCelebration.cues[nextCelebrationCue++];
+      if(!s.reduced) RailAudio.event(cue.id,cue.pan);
+    }
+    RailAudio.step(s);
+  }
+  function launchPlane() {
+    planes.push({...RailActors.trainPoint(s,-54,-17),t:s.t});
+    if (planes.length>6) planes.shift();
+  }
+  function action(id, xy) {
+    if (id==='replay') {replayTrip(); return;}
+    if (id==='mail' && s.end>=6.6) {
+      const coach=hitButtons.get('mail');
+      if (!xy || (xy.x>=coach.x && xy.x<=coach.x+coach.w && xy.y>=coach.y && xy.y<=coach.y+coach.h)) {
+        replayTrip(); return;
+      }
+    }
+    if(paused){paused=false;lastTime=null;}
+    if(people.includes(id)) {
+      if(s.fx[id]<RailActors.hopDuration) pendingHops.add(id);
+      else startHop(id);
+      return;
+    }
+    if(id==='signal')s.manualSignal=!RailWorks.isClear(s);
+    s.fx[id]=0; RailAudio.event(id);
+    if(id==='mail') launchPlane();
+    if(id==='whistle'){
+      startled.push({...RailActors.trainPoint(s,16,-33),t:s.t});
+      if(startled.length>3) startled.shift();
+    }
+    if(id==='track') point=xy || {x:s.engineX,y:Rail.trackY(s.engineX)-14};
+    if(!reduced && (id==='track'||id==='signal')) {
+      shell.animate([{transform:'translateY(0)'},{transform:'translateY(2px)'},{transform:'translateY(-1px)'},{transform:'translateY(0)'}],{duration:210});
+    }
+  }
+  function paperFlight() {
+    planes=planes.filter(v=>s.t-v.t<4);
+    for (const plane of planes) {
+      const u=(s.t-plane.t)/4;
+      const path=a=>({
+        x:Math.round(plane.x+132*a+14*Math.sin(a*2*Math.PI)),
+        y:Math.round(plane.y-54*Math.sin(a*Math.PI*.88)-a*18+7*Math.sin(a*3*Math.PI))
+      });
+      const pos=path(u);
+      g.save();g.globalAlpha=1-Rail.smooth(.80,1,u);
+      for(let i=1;i<=8;i++) {
+        if(u<i*.013) break;
+        const a=path(u-i*.013);
+        if(i%2){g.fillStyle='#f7e7bd';g.fillRect(a.x,a.y,2,1);}
+      }
+      Rail.pixelLine(g,pos.x-5,pos.y-1,pos.x+4,pos.y-3,'#4c6261');
+      Rail.pixelLine(g,pos.x-5,pos.y,pos.x+4,pos.y-2,'#fff2c8');
+      Rail.pixelLine(g,pos.x-2,pos.y+2,pos.x+3,pos.y-1,'#e1ba87');
+      g.fillStyle='#b25541';g.fillRect(pos.x-3,pos.y+1,2,1);g.restore();
+    }
+    startled=startled.filter(v=>s.t-v.t<3.2);
+    for (const flock of startled) {
+      for(let i=0;i<4;i++){
+        const t=s.t-flock.t-i*.095;
+        if(t<0) continue;
+        const x=flock.x+10*i+25*t+i*t*2,y=flock.y-15-14*t+i*2-Math.sin(t*1.7)*9;
+        const wing=Math.sin(t*10+i)>.05?1:-2;
+        g.save();g.globalAlpha=Math.max(0,1-Rail.smooth(2.15,2.9,t));
+        Rail.pixelLine(g,x-3,y+wing,x,y,'#425653');
+        Rail.pixelLine(g,x+1,y,x+3,y+wing,'#425653');g.restore();
+      }
+    }
+  }
+  function finalStars() {
+    if(s.end<6.6) return;
+    const pts=[[701,54],[685,45],[673,49],[663,39],[649,45],[633,34],[620,42]];
+    for(let i=0;i<pts.length;i++){
+      const age=s.end-6.9-i*.25;
+      if(age<=0) continue;
+      const [x,y]=pts[i],q=Rail.smooth(0,.7,age);
+      g.save();g.globalAlpha=q*(.65+.22*Math.sin(s.t*1.8+i));
+      g.fillStyle='#fff0bc';g.fillRect(x-1,y,3,1);g.fillRect(x,y-1,1,3);
+      if(i>0 && age<2.6){
+        g.globalAlpha=.23*q*(1-Rail.smooth(.8,2.6,age));
+        Rail.pixelLine(g,x,y,...pts[i-1],'#fff3bb');
+      }
+      g.restore();
+    }
+  }
+  function updateLayout() {
+    const box=scene.getBoundingClientRect();
+    sceneWidth=box.width;
+    // On small phones, trade a strip of foreground below the bridge for a closer view
+    // of the tools. The top edge stays fixed so the sun and fireworks remain in view.
+    const framedHeight=198+(visibleHeight-198)*Rail.smooth(370,590,sceneWidth);
+    const scale=Math.max(box.height/framedHeight,sceneWidth/(canvas.width+2*vergeWidth));
+    worldWidth=canvas.width*scale;
+    world.style.width=worldWidth+'px';
+    world.style.height=canvas.height*scale+'px';
+  }
+  function position() {
+    const margin=vergeWidth*worldWidth/canvas.width;
+    const excess=Math.max(0,worldWidth+2*margin-sceneWidth);
+    const follow=Rail.smooth(.06,.965,s.p);
+    let target=excess*follow;
+    if(focused){
+      const box=hitButtons.get(focused);
+      if(box) target=Rail.clamp(margin+(box.x+box.w/2)*worldWidth/800-sceneWidth/2,0,excess);
+    }
+    world.style.transform='translateX('+(margin-target).toFixed(2)+'px)';
+  }
+  // The rounded ends reveal a little extra hillside beyond the route. Sample only the
+  // landscape pass, before any rolling stock, station or people are painted.
+  function drawVerges() {
+    const sample=22;
+    for(const ctx of [west,east]) {
+      ctx.setTransform(-1,0,0,1,vergeWidth,0);
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(canvas,ctx===west?0:canvas.width-sample,0,sample,visibleHeight,0,0,vergeWidth,visibleHeight);
+    }
+  }
+  function hitAt(x,y,pointerType) {
+    const contains=box=>x>=box.x && x<=box.x+box.w && y>=box.y && y<=box.y+box.h;
+    const covered=hits.filter(contains);
+    for(const id of ['replay','bird']) if(covered.some(box=>box.id===id)) return id;
+    // When two moving targets meet on the platform, pick the one nearest the tap.
+    // This also lets a tap on the machine cab land independently of the crew beside it.
+    let nearestBody, best=Infinity;
+    for(const box of covered) {
+      if(!workTargets.has(box.id))continue;
+      const dx=x-box.x-box.w/2, dy=(y-box.y-box.h/2)*.75;
+      const d=dx*dx+dy*dy;
+      if(d<best){nearestBody=box.id;best=d;}
+    }
+    if(nearestBody)return nearestBody;
+    const direct=['mail','whistle','signal','station'].find(id=>covered.some(box=>box.id===id)) || 'track';
+    // A quick second tap can land where the person's feet were, even while the sprite is in the air.
+    const airborne=people.filter(id=>s.fx[id]<RailActors.landingAge);
+    if(airborne.length) {
+      const resting={...s.fx};
+      for(const id of airborne) resting[id]=Infinity;
+      const ground=RailActors.hits({...s,fx:resting}).find(box=>airborne.includes(box.id) && contains(box));
+      if(ground) return ground.id;
+    }
+    if(direct!=='track' || pointerType!=='touch') return direct;
+    let nearest=direct, radius=5*800/worldWidth;
+    for(const box of hits) {
+      if(!workTargets.has(box.id)) continue;
+      const dx=Math.max(box.x-x,0,x-box.x-box.w), dy=Math.max(box.y-y,0,y-box.y-box.h);
+      const distance=Math.hypot(dx,dy);
+      if(distance<radius) {nearest=box.id;radius=distance;}
+    }
+    return nearest;
+  }
+  function coords(clientX,clientY) {
+    const box=world.getBoundingClientRect();
+    return {x:(clientX-box.left)*800/box.width,y:(clientY-box.top)*254/box.height};
+  }
+  function setHotspots() {
+    hits=[...RailActors.hits(s),...RailMachines.hits(s),RailWorks.hit()];
+    if(s.end>=6.6) hits.push({id:'replay',...RailActors.bubbleHit(s)});
+    hitButtons=new Map();
+    for(const box of hits){
+      const old=hitButtons.get(box.id);
+      if(!old || old.w<box.w)hitButtons.set(box.id,box);
+    }
+    for(const button of buttons) {
+      const b=hitButtons.get(button.dataset.hit);
+      if(!b) {
+        if(!button.hidden) button.hidden=true;
+        continue;
+      }
+      if(button.hidden) button.hidden=false;
+      button.style.left=b.x/8+'%';button.style.top=b.y/2.54+'%';
+      button.style.width=b.w/8+'%';button.style.height=b.h/2.54+'%';
+    }
+  }
+  function updateProgress() {
+    if(s.percent===lastPercent) return;
+    lastPercent=s.percent;
+    percent.textContent=s.percent+'%';
+    canvas.setAttribute('aria-valuenow',String(s.percent));
+  }
+  function unlock() {RailAudio.unlock();}
+  function toggleSound() {
+    if (!RailAudio.unlocked && !RailAudio.muted) unlock();
+    else RailAudio.toggle();
+  }
+  function replayTrip() {unlock(); reset(); RailAudio.event('restart'); render();}
+  function render() {
+    g.imageSmoothingEnabled=false;
+    s.balloonScale=Rail.clamp(.8*canvas.width/worldWidth,1,1.65);
+    RailScenery.draw(g,s);RailCelebration.sky(g,s);finalStars();
+    Rail.inDaylight(g,s,RailWorks.railbed);drawVerges();RailWorks.signal(g,s);
+    RailCelebration.ground(g,s);RailActors.draw(g,s);
+    paperFlight();RailWorks.feedback(g,s,point);RailScenery.front(g,s);
+    setHotspots();position();updateProgress();
+  }
+  function frame(now) {
+    if(!document.hidden && !paused) {
+      const dt=lastTime==null?0:Math.min(.10,Math.max(0,(now-lastTime)/1000));
+      step(dt);render();
+    }
+    lastTime=now;requestAnimationFrame(frame);
+  }
+  scene.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary || e.button!==0)return;
+    const xy=coords(e.clientX,e.clientY);
+    focused=null;unlock();
+    press={id:e.pointerId,start:performance.now(),x:e.clientX,y:e.clientY,action:hitAt(xy.x,xy.y,e.pointerType),xy};
+    scene.setPointerCapture(e.pointerId);
+  });
+  scene.addEventListener('pointerup',e=>{
+    if(!press || press.id!==e.pointerId)return;
+    const old=press;press=null;
+    if (performance.now()-old.start<420 && Math.hypot(e.clientX-old.x,e.clientY-old.y)<14) action(old.action,old.xy);
+    if (scene.hasPointerCapture(e.pointerId)) scene.releasePointerCapture(e.pointerId);
+  });
+  const cancel=()=>{press=null;};
+  scene.addEventListener('pointercancel',cancel);scene.addEventListener('lostpointercapture',cancel);
+  for(const b of buttons) {
+    b.addEventListener('focus',()=>{if (b.matches(':focus-visible')){focused=b.dataset.hit;position();}});
+    b.addEventListener('blur',()=>{focused=null;});
+    b.addEventListener('click',e=>{if(e.detail===0){unlock();action(b.dataset.hit);}});
+  }
+  document.addEventListener('keydown',e=>{
+    if(e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+    if(e.code==='Space' && !(e.target instanceof HTMLButtonElement)){e.preventDefault();paused=!paused;lastTime=null;press=null;}
+    if(e.code==='KeyM')toggleSound();
+    if(e.code==='KeyR')replayTrip();
+  });
+  document.addEventListener('visibilitychange',()=>{lastTime=null;press=null;});
+  window.addEventListener('blur',cancel);
+  const observer=new ResizeObserver(()=>{updateLayout();render();});
+  reset();updateLayout();render();observer.observe(scene);requestAnimationFrame(frame);
+})();
+
+</script>
+</body>
+</html>
