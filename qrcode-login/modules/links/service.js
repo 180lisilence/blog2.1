@@ -9,8 +9,9 @@ const path = require("path");
 const config = require("../../config");
 const logger = require("../../core/logger");
 
-// 只允许指向本人的 GitHub 仓库与 GitHub Pages，杜绝 javascript:/data: 等协议注入
-const REPO_RE = /^https:\/\/github\.com\/180lisilence\/[A-Za-z0-9._-]+\/?$/;
+// 只允许指向本人的 GitHub 仓库；外部作者按需显式加入白名单（目前仅 Nero0001-wei）
+const ALLOWED_OWNERS = "180lisilence|Nero0001-wei";
+const REPO_RE = new RegExp("^https://github\\.com/(" + ALLOWED_OWNERS + ")/[A-Za-z0-9._-]+/?$");
 const DEMO_RE = /^https:\/\/([A-Za-z0-9-]+\.)?github\.io\/[A-Za-z0-9._~%\-/]*$/;
 // 2.3 阶段的本地镜像路径，只允许站内绝对路径
 const MIRROR_RE = /^\/blog\/projects\/[A-Za-z0-9_-]+\/[A-Za-z0-9._~%\-/]+$/;
