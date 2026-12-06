@@ -121,6 +121,52 @@ function getDefaultStore() {
 
 let statusBound = false;
 let blocked = false;
+let recoveryTimer = null;
+
+// 看门狗：遮罩挂上后不等人来点，每秒盯一次 BS 的加载状态，
+// 一旦云端恢复就自动撤掉遮罩并重新初始化；401 则切到「登录已失效」。
+function watchRecovery() {
+  if (recoveryTimer) return;
+  const startedAt = Date.now();
+  let ticks = 0;
+  recoveryTimer = setInterval(function () {
+    ticks++;
+    const bs = window.BS;
+    const state = (bs && typeof bs.loadState === 'function') ? bs.loadState() : 'unknown';
+    if (state === 'ready') {
+      clearInterval(recoveryTimer); recoveryTimer = null;
+      const mask = document.getElementById('wb-block');
+      if (mask) mask.remove();
+      blocked = false;
+      const chip = document.getElementById('db-status');
+      if (chip) { chip.textContent = '☁️ 云端已恢复'; chip.className = 'status-chip'; }
+      initStore().then(function (ok) {
+        if (ok && typeof window.BootResume === 'function') {
+          try { window.BootResume(); } catch (e) { console.warn('BootResume 失败', e); }
+        }
+      });
+      return;
+    }
+    if (state === 'auth') {
+      clearInterval(recoveryTimer); recoveryTimer = null;
+      const mask = document.getElementById('wb-block');
+      if (mask) mask.remove();
+      blocked = false;
+      blockWorkbench('auth');
+      return;
+    }
+    const info = document.getElementById('wb-block-retry');
+    if (info) {
+      const secs = Math.floor((Date.now() - startedAt) / 1000);
+      const n = (bs && typeof bs.loadAttempt === 'function') ? bs.loadAttempt() : ticks;
+      info.textContent = '看门狗自动重连中 · 已等待 ' + secs + ' 秒 · 第 ' + n + ' 次拉取';
+    }
+    // 兜底：每 12 秒主动补一次拉取，避免退避间隔拖得太长
+    if (ticks % 12 === 0 && bs && typeof bs.retryLoad === 'function') {
+      try { bs.retryLoad(); } catch (e) {}
+    }
+  }, 1000);
+}
 
 // 工作台是登录后才能用的服务端数据工具：登录失效或云端不可达时，
 // 直接阻断整个页面并给出唯一出口，不再提供「本地模式」。
@@ -147,22 +193,34 @@ function blockWorkbench(kind) {
     title.textContent = isAuth ? '登录已失效' : '无法连接云端数据';
     const desc = document.createElement('div');
     desc.className = 'wb-block-desc';
+    desc.id = 'wb-block-desc';
     desc.textContent = isAuth
         ? '工作台的数据保存在云端，必须登录后使用。请重新登录后再打开。'
-        : '工作台不使用本地模式。请检查网络或稍后重试，连接恢复前不会加载或写入任何数据。';
+        : '工作台不使用本地模式。连接恢复前不会加载或写入任何数据。看门狗正在自动重连，恢复后会自行解锁，无需刷新页面。';
+    const retryInfo = document.createElement('div');
+    retryInfo.className = 'wb-block-retry';
+    retryInfo.id = 'wb-block-retry';
+    retryInfo.style.cssText = 'margin-top:10px;font-size:12px;line-height:1.5;opacity:.62;min-height:16px;';
+    retryInfo.textContent = isAuth ? '' : '看门狗自动重连中…';
     const btn = document.createElement('button');
     btn.className = 'btn btn-primary';
-    btn.textContent = isAuth ? '去登录' : '重新连接';
+    btn.textContent = isAuth ? '去登录' : '立即重连';
     btn.addEventListener('click', () => {
-        if (isAuth) location.href = '/login';
-        else location.reload();
+        if (isAuth) { location.href = '/login'; return; }
+        btn.disabled = true;
+        btn.textContent = '重连中…';
+        try { if (window.BS && window.BS.retryLoad) window.BS.retryLoad(); } catch (e) {}
+        setTimeout(() => { btn.disabled = false; btn.textContent = '立即重连'; }, 2000);
     });
     card.appendChild(icon);
     card.appendChild(title);
     card.appendChild(desc);
+    card.appendChild(retryInfo);
     card.appendChild(btn);
     mask.appendChild(card);
     document.body.appendChild(mask);
+
+    if (!isAuth) watchRecovery();
 }
 
 function bindStatus() {

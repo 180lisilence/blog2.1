@@ -289,12 +289,20 @@ async function boot(){
 
     // 数据加载放后面，先把框架渲染出来
     const ready = await window.Store.initStore();
+
+    // 看门狗续跑入口：必须定义在阻断判断之前，否则首次失败时不会注册，
+    // 云端恢复后就没有函数去补上被 return 跳过的业务页渲染。
+    let bootTimerOn = false;
+    window.BootResume = function () {
+        window.Store.Config.sanitizeAi(window.AIMod.AI_PROVIDERS);
+        window.Router.navigate();
+        checkDeadlines();
+        if (!bootTimerOn) { bootTimerOn = true; setInterval(checkDeadlines, 60000); }
+    };
+
     // 未登录 / 云端不可达：initStore 已拉起阻断层，不再渲染任何业务页面。
     if (ready === false) return;
-    window.Store.Config.sanitizeAi(window.AIMod.AI_PROVIDERS);
-    window.Router.navigate();
-    checkDeadlines();
-    setInterval(checkDeadlines,60000);
+    window.BootResume();
 }
 
 boot().catch(e=>{

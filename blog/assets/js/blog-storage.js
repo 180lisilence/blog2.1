@@ -84,33 +84,109 @@
     }).catch(function () { return ''; });
   }
 
-  // ---- 3. 异步加载全量数据（不阻塞主线程） ----
+  // ---- 3. 异步加载全量数据（不阻塞主线程 + 看门狗） ----
+  // 2026-12-06 看门狗：线上实测 197KB 数据经 gzip 传 49.6KB，跨境链路会把
+  // 响应截断在 16KB（nginx 记 16384 字节），旧代码 r.json() 解析失败后直接
+  // 落到 catch，把 server 留成 false，工作台永久停在「无法连接云端数据」。
+  // 现在：超时 + 完整性校验 + 指数退避自动重连，直到真正成功或 401。
+  var loadState = 'loading';   // loading | ready | failed | auth
+  var loadAttempt = 0;         // 累计拉取次数（含自动重试）
+  var loadFail = 0;            // 连续失败次数
+  var loadTimer = null;
+  var loadInflight = false;
+  var loadCbs = [];
+
+  function notifyLoad(err) {
+    var info = { state: loadState, attempt: loadAttempt, failCount: loadFail, error: err ? String(err.message || err) : '' };
+    var list = loadCbs.slice();
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](info); } catch (e) {}
+    }
+  }
+
+  function onLoad(fn) {
+    if (typeof fn !== 'function') return;
+    loadCbs.push(fn);
+    try { fn({ state: loadState, attempt: loadAttempt, failCount: loadFail, error: '' }); } catch (e) {}
+  }
+
+  function scheduleLoadRetry() {
+    if (loadTimer) clearTimeout(loadTimer);
+    // 1.2s → 2.4s → 4.8s → 9.6s → 19.2s → 30s 封顶；断网时不会刷爆请求
+    var delay = Math.min(30000, 1200 * Math.pow(2, Math.min(loadFail - 1, 4)));
+    loadTimer = setTimeout(function () { loadTimer = null; loadFromServer(); }, delay);
+  }
+
   function loadFromServer() {
-    return fetch('/api/data/all', {
-      credentials: 'same-origin',
-      cache: 'no-store'
-    }).then(function (r) {
-      if (r.status === 401) { authFailed = true; loaded = true; fireReady(); return null; }   // 登录态失效：不再退化为本地模式
-      if (!r.ok) { loaded = true; fireReady(); return null; }
-      return r.json();
+    if (loadState === 'ready' || authFailed) return Promise.resolve();
+    if (loadInflight) return Promise.resolve();   // 防止看门狗与退避定时器叠出并发请求
+    loadInflight = true;
+    loadAttempt++;
+    loadState = 'loading';
+    notifyLoad();
+
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var to = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 15000) : null;
+    var opts = { credentials: 'same-origin', cache: 'no-store' };
+    if (ctrl) opts.signal = ctrl.signal;
+
+    return fetch('/api/data/all', opts).then(function (r) {
+      if (to) { clearTimeout(to); to = null; }
+      if (r.status === 401) { authFailed = true; loaded = true; loadState = 'auth'; fireReady(); notifyLoad(); return null; }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text().then(function (txt) {
+        // 完整性校验：未压缩响应按**字节数**比对 Content-Length（中文多字节，
+        // 用字符串长度会误判）；不一致说明连接被截断，重试。
+        var expect = r.headers.get('content-length');
+        var encoded = r.headers.get('content-encoding');
+        if (expect && !encoded) {
+          var byteLen = (typeof TextEncoder !== 'undefined')
+            ? new TextEncoder().encode(txt).length
+            : txt.length;
+          if (byteLen !== Number(expect)) throw new Error('truncated ' + byteLen + '/' + expect);
+        }
+        var res;
+        try { res = JSON.parse(txt); }
+        catch (e) { throw new Error('bad json ' + txt.length + 'B'); }
+        return res;
+      });
     }).then(function (res) {
-      if (!res || !res.ok || !res.data || typeof res.data !== 'object') {
-        if (!loaded) { loaded = true; fireReady(); }
-        return;
-      }
+      loadInflight = false;
+      if (res === null) return;           // 401 已在上面处理
+      if (!res || !res.ok || !res.data || typeof res.data !== 'object') throw new Error('bad payload');
       // 用服务端数据覆盖本地：服务端是权威源
       cache = res.data;
       dirty = {};
       removed = {};
       server = true;
+      authFailed = false;
       loaded = true;
+      loadFail = 0;
+      if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+      loadState = 'ready';
       try { localStorage.setItem(LS_SNAPSHOT, JSON.stringify(cache)); } catch (e) {}
       fireReady();
-    }).catch(function () {
-      // 网络异常：保持快照模式，不打断页面
+      notifyLoad();
+    }).catch(function (err) {
+      loadInflight = false;
+      if (to) { clearTimeout(to); to = null; }
+      if (authFailed) return;
+      loadFail++;
+      loadState = 'failed';
+      server = false;
       loaded = true;
       fireReady();
+      notifyLoad(err);
+      scheduleLoadRetry();               // 看门狗：自动重连
     });
+  }
+
+  function retryLoad() {
+    if (authFailed) return Promise.resolve();
+    if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+    loadFail = 0;
+    loadState = 'loading';
+    return loadFromServer();
   }
 
   function fireReady() {
@@ -273,7 +349,11 @@
     setSync: set,
     removeSync: remove,
     onReady: onReady,
-    reload: loadFromServer,
+    reload: function () { return retryLoad(); },
+    retryLoad: retryLoad,
+    onLoad: onLoad,
+    loadState: function () { return loadState; },
+    loadAttempt: function () { return loadAttempt; },
     onStatus: onStatus,
     retryNow: retryNow,
     status: function () { return statusName; },
@@ -282,6 +362,7 @@
     authFailed: function () { return authFailed; },
     loaded: function () { return loaded; },
     ready: readyPromise,
-    _cache: cache
+    // getter：cache 在加载成功后会被整体替换，静态引用会失效
+    get _cache() { return cache; }
   };
 })();
